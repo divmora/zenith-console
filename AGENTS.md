@@ -6,7 +6,7 @@ licence keys, and ELv2 forbids circumventing them. The agent it drives,
 [`zenith`](https://github.com/divmora/zenith), is Apache 2.0: never copy console code into the agent repo,
 and never put agent logic (prompts, tools, verification) in the console.
 
-The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C5** in progress (schedules, audit page and the Kubernetes executor done; metrics next).
+The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C5** done (schedules, audit, Kubernetes, metrics); C6, the release, is next.
 
 ## Layout
 
@@ -25,6 +25,7 @@ internal/tasks/       the runner: claims queued tasks within the concurrency lim
                       stale-task recovery, history retention; Hub wakes event streams
 internal/models/      model profiles (as in code-review-console): key variable rules, the default and fallbacks,
                       turning a task's model into zenith's --model chain and the sandbox's provider variables
+internal/metrics/     Prometheus text format without dependencies (copied from code-review-console)
 internal/hosts/       code host APIs the console calls itself: issue comments (through Sanitize, copied from
                       zenith), GitLab membership checks
 internal/executor/    sandboxes: Docker (volume per task, clone container with the token, zenith container
@@ -68,6 +69,11 @@ internal/store/       Store interface, Memory (tests), Postgres (pgx) with embed
 - **Schedules** (`schedules` feature): cron in UTC via robfig/cron (five fields or descriptors, at most hourly);
   `ClaimDueSchedule` moves the next run inside a `FOR UPDATE SKIP LOCKED` transaction, so instances never double-run;
   a run is skipped while the previous task is unfinished.
+- **Metrics:** counters are per replica (the runner reports through `tasks.Observer`); gauges read the database.
+  Labels never carry repository names or people. `/metrics` needs `ZENITH_CONSOLE_METRICS_TOKEN` and the `metrics`
+  feature; the UI page is `/stats` so it can't clash with it. Charts follow the dataviz method: one validated hue per
+  mode (`--chart-1`), single-series small multiples (status colours fail colour-blind separation when stacked),
+  bars <= 24px with rounded tops, a shared hover readout and a table view.
 - **Webhooks:** `/webhooks/{host}` is unauthenticated except for the host's signature/secret (named by
   `webhook_secret_env`); deliveries are de-duplicated; tasks start only for allowed repositories and people with
   write access. Everything the console posts to an issue goes through `hosts.Sanitize`.

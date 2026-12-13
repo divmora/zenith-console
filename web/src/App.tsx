@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
-import { BarChart3, CalendarClock, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScrollText, Sun, Warehouse } from "lucide-react";
+import { Activity, BarChart3, CalendarClock, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScrollText, Sun, Warehouse } from "lucide-react";
 import { get, post, setCSRF } from "@/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,7 @@ import ModelsPage from "@/pages/Models";
 import UsagePage from "@/pages/Usage";
 import SchedulesPage from "@/pages/Schedules";
 import AuditPage from "@/pages/Audit";
+import MetricsPage from "@/pages/Metrics";
 
 const MeContext = createContext<Me | null>(null);
 
@@ -51,6 +52,7 @@ export default function App() {
             <Route path="/usage" element={<UsagePage />} />
             <Route path="/schedules" element={<SchedulesPage />} />
             <Route path="/audit" element={<AuditPage />} />
+            <Route path="/stats" element={<MetricsPage />} />
             <Route path="/license" element={<LicensePage />} />
             <Route path="*" element={<p className="text-sm text-muted-foreground">There is no page here.</p>} />
           </Routes>
@@ -68,6 +70,7 @@ function TopBar() {
     { to: "/models", label: "Models", icon: Cpu },
     { to: "/schedules", label: "Schedules", icon: CalendarClock },
     { to: "/usage", label: "Usage", icon: BarChart3 },
+    { to: "/stats", label: "Metrics", icon: Activity },
     ...(me.role === "admin" ? [{ to: "/audit", label: "Audit", icon: ScrollText }] : []),
     { to: "/license", label: "Licence", icon: KeyRound },
   ];

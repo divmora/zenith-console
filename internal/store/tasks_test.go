@@ -433,3 +433,48 @@ func TestScheduleContract(t *testing.T) {
 		})
 	}
 }
+
+func TestStatsContract(t *testing.T) {
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, setClock := open(t)
+			day1 := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+			code := 0
+			finish := func(start time.Time, runFor time.Duration, f Finish) string {
+				setClock(start)
+				tk, _ := s.CreateTask(ctx, Task{RepoPath: "a/b", BaseBranch: "main", Prompt: "p", CreatedBy: "dev"})
+				_, _ = s.ClaimTask(ctx, "r", "img", 0)
+				setClock(start.Add(runFor))
+				f.ExitCode = &code
+				_ = s.FinishTask(ctx, tk.ID, f)
+				return tk.ID
+			}
+			id := finish(day1, 60*time.Second, Finish{Status: TaskDone, CommitSHA: "c", Bundle: []byte("b"), Usage: &TaskUsage{InputTokens: 100, OutputTokens: 10, CostUSD: 0.5}})
+			_, _ = s.StartPublish(ctx, id, "dev", false)
+			_ = s.FinishPublish(ctx, id, PublishOutcome{URL: "u", Number: 1})
+			finish(day1.Add(time.Hour), 120*time.Second, Finish{Status: TaskFailed, Usage: &TaskUsage{InputTokens: 50}})
+			finish(day1.Add(24*time.Hour), 30*time.Second, Finish{Status: TaskAwaitingApproval})
+			finish(day1.Add(25*time.Hour), time.Second, Finish{Status: TaskError})
+			setClock(day1.Add(26 * time.Hour))
+			_, _ = s.CreateTask(ctx, Task{RepoPath: "a/b", BaseBranch: "main", Prompt: "p", CreatedBy: "dev"})
+
+			days, err := s.DailyStats(ctx, day1.Add(-time.Hour))
+			if err != nil || len(days) != 2 {
+				t.Fatalf("DailyStats = %+v, %v", days, err)
+			}
+			d := days[0]
+			if !d.Day.Equal(time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)) || d.Tasks != 2 || d.Done != 1 || d.Failed != 1 || d.Published != 1 ||
+				d.InputTokens != 150 || d.CostUSD != 0.5 || d.AvgSeconds < 89 || d.AvgSeconds > 91 {
+				t.Errorf("day 1 = %+v", d)
+			}
+			if d := days[1]; d.Plans != 1 || d.Failed != 1 || d.Tasks != 2 {
+				t.Errorf("day 2 = %+v", d)
+			}
+			counts, err := s.CountTasks(ctx)
+			if err != nil || counts[TaskQueued] != 1 || counts[TaskDone] != 1 || counts[TaskError] != 1 {
+				t.Errorf("CountTasks = %v, %v", counts, err)
+			}
+		})
+	}
+}

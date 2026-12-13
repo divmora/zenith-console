@@ -52,6 +52,17 @@ const (
 	DefaultMaxBundleBytes = 50 << 20
 )
 
+// Observer hears about finished work, for metrics. Its methods must be
+// quick and safe to call from several goroutines.
+type Observer interface {
+	// TaskFinished: a run ended with status after ran; usage may be nil.
+	TaskFinished(status string, ran time.Duration, usage *store.TaskUsage)
+	// Published: a pull request opened (ok) or publishing failed.
+	Published(ok bool)
+	// ScheduleRun: a schedule started a task, or skipped one.
+	ScheduleRun(started bool)
+}
+
 // Runner claims and runs tasks.
 type Runner struct {
 	Store store.Store
@@ -68,6 +79,8 @@ type Runner struct {
 	Hosts *hosts.Client
 	// Models resolves model profiles (nil: Cfg.DefaultModel and PassEnv).
 	Models *models.Service
+	// Observer is told what happens, for metrics (nil = nobody).
+	Observer Observer
 	// PublicURL is the console's address, for links in those comments.
 	PublicURL string
 
@@ -241,6 +254,13 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		r.Hub.Notify(t.ID)
 		log.Info("task finished", "status", f.Status, "error", f.Error)
 		r.NotifyIssue(t, "finished")
+		if r.Observer != nil {
+			var ran time.Duration
+			if t.StartedAt != nil {
+				ran = r.Now().Sub(*t.StartedAt)
+			}
+			r.Observer.TaskFinished(f.Status, ran, f.Usage)
+		}
 	}
 	fail := func(format string, args ...any) {
 		finish(store.Finish{Status: store.TaskError, Error: fmt.Sprintf(format, args...)})

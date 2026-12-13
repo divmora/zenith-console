@@ -266,3 +266,17 @@ export interface AuditEntry {
   target: string;
   details: Record<string, unknown>;
 }
+
+export interface DayStat {
+  day: string;
+  tasks: number;
+  done: number;
+  failed: number;
+  cancelled: number;
+  plans: number;
+  published: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  avg_seconds: number;
+}

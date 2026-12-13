@@ -81,6 +81,9 @@ func (r *Runner) StartSchedule(ctx context.Context, s store.Schedule, force bool
 	if s.LastTaskID != "" && !force {
 		if prev, err := r.Store.GetTask(ctx, s.LastTaskID); err == nil && !store.Finished(prev.Status) {
 			_ = r.Store.Audit(ctx, "schedule:"+s.Name, "schedule.skipped", s.ID, map[string]any{"previous": prev.ID})
+			if r.Observer != nil {
+				r.Observer.ScheduleRun(false)
+			}
 			return store.Task{}, ErrStillRunning
 		}
 	}
@@ -100,6 +103,9 @@ func (r *Runner) StartSchedule(ctx context.Context, s store.Schedule, force bool
 		r.Log.Warn("record schedule task", "error", err)
 	}
 	_ = r.Store.Audit(ctx, "schedule:"+s.Name, "task.create", t.ID, map[string]any{"schedule": s.ID, "repo": repo.Path})
+	if r.Observer != nil {
+		r.Observer.ScheduleRun(true)
+	}
 	r.Wake()
 	return t, nil
 }

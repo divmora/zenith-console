@@ -562,3 +562,48 @@ func (p *Postgres) UsageByRepo(ctx context.Context, since time.Time) ([]RepoUsag
 	}
 	return out, rows.Err()
 }
+
+func (p *Postgres) DailyStats(ctx context.Context, since time.Time) ([]DayStat, error) {
+	rows, err := p.pool.Query(ctx, `SELECT date_trunc('day', finished_at AT TIME ZONE 'UTC') AS day, count(*),
+		count(*) FILTER (WHERE status = 'done'),
+		count(*) FILTER (WHERE status IN ('failed', 'budget_exceeded', 'usage_error', 'error')),
+		count(*) FILTER (WHERE status = 'cancelled'),
+		count(*) FILTER (WHERE status = 'awaiting_approval'),
+		count(*) FILTER (WHERE publish_state = 'done'),
+		COALESCE(sum(input_tokens), 0)::bigint, COALESCE(sum(output_tokens), 0)::bigint, COALESCE(sum(cost_usd), 0),
+		COALESCE(avg(EXTRACT(EPOCH FROM finished_at - started_at)) FILTER (WHERE started_at IS NOT NULL), 0)
+		FROM tasks WHERE finished_at >= $1 GROUP BY day ORDER BY day`, since.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DayStat{}
+	for rows.Next() {
+		var d DayStat
+		var day time.Time
+		if err := rows.Scan(&day, &d.Tasks, &d.Done, &d.Failed, &d.Cancelled, &d.Plans, &d.Published, &d.InputTokens, &d.OutputTokens, &d.CostUSD, &d.AvgSeconds); err != nil {
+			return nil, err
+		}
+		d.Day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) CountTasks(ctx context.Context) (map[string]int, error) {
+	rows, err := p.pool.Query(ctx, `SELECT status, count(*) FROM tasks GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[st] = n
+	}
+	return out, rows.Err()
+}

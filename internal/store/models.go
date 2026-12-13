@@ -43,6 +43,22 @@ type RepoUsage struct {
 	CostUSD      float64 `json:"cost_usd"`
 }
 
+// DayStat sums the tasks that finished on one UTC day.
+type DayStat struct {
+	Day          time.Time `json:"day"`
+	Tasks        int       `json:"tasks"`
+	Done         int       `json:"done"`
+	Failed       int       `json:"failed"` // failed, budget_exceeded, usage_error, error
+	Cancelled    int       `json:"cancelled"`
+	Plans        int       `json:"plans"` // stopped for plan review
+	Published    int       `json:"published"`
+	InputTokens  int64     `json:"input_tokens"`
+	OutputTokens int64     `json:"output_tokens"`
+	CostUSD      float64   `json:"cost_usd"`
+	// AvgSeconds is the mean run time of the day's tasks that started.
+	AvgSeconds float64 `json:"avg_seconds"`
+}
+
 // ModelStore keeps model profiles and usage.
 type ModelStore interface {
 	ListModelProfiles(ctx context.Context) ([]ModelProfile, error)
@@ -57,4 +73,9 @@ type ModelStore interface {
 	// UsageByRepo sums usage of tasks finished since t, per repository,
 	// most expensive first.
 	UsageByRepo(ctx context.Context, since time.Time) ([]RepoUsage, error)
+	// DailyStats sums tasks finished since t per UTC day, oldest first;
+	// days without tasks are left out.
+	DailyStats(ctx context.Context, since time.Time) ([]DayStat, error)
+	// CountTasks counts tasks by status.
+	CountTasks(ctx context.Context) (map[string]int, error)
 }
