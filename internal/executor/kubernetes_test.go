@@ -17,7 +17,7 @@ import (
 func TestPodSpec(t *testing.T) {
 	k := &Kubernetes{Namespace: "zenith", ServiceAccount: "zenith-sandbox", CPU: "2", Memory: "4g", EphemeralStorage: "10Gi",
 		NodeSelector: map[string]string{"pool": "agents"}, MaxLifetime: 2 * time.Hour}
-	pod, err := k.PodSpec(Job{ID: "8F0E7C9A-1111-4a52-9d1e-2b8f0a9c1d11-publish", Image: "ghcr.io/divmora/zenith:0.1.1"})
+	pod, err := k.PodSpec(Job{ID: "8F0E7C9A-1111-4a52-9d1e-2b8f0a9c1d11-publish", Image: "ghcr.io/divmora/zenith:0.3.0"})
 	if err != nil {
 		t.Fatal(err)
 	}

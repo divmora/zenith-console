@@ -115,7 +115,7 @@ const (
 	DefaultAddr        = ":8080"
 	DefaultSessionTTL  = 12 * time.Hour
 	DefaultGroupsClaim = "groups"
-	DefaultImage       = "ghcr.io/divmora/zenith:0.1.1"
+	DefaultImage       = "ghcr.io/divmora/zenith:0.3.0"
 	DefaultTaskTimeout = time.Hour
 	DefaultCPUs        = "2"
 	DefaultMemory      = "4g"
