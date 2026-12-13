@@ -101,6 +101,11 @@ func TestDevServe(t *testing.T) {
 		Prompt: "Resolve Issue #57: Coupon applied twice on reload\n\nSteps: apply SAVE10, reload the cart.", CreatedBy: "github:ravi-k",
 		Source: store.SourceIssue, IssueNumber: 57, IssueURL: "https://github.com/acme/storefront/issues/57"})
 
+	nightly := time.Now().Add(20 * time.Hour)
+	_, _ = st.CreateSchedule(ctx, store.Schedule{Name: "Nightly security review", RepoID: api.ID, Cron: "0 2 * * *", Persona: "sentinel", Enabled: true, NextRunAt: &nightly, CreatedBy: "asha@example.com"})
+	weekly := time.Now().Add(100 * time.Hour)
+	_, _ = st.CreateSchedule(ctx, store.Schedule{Name: "Weekly test gaps", RepoID: web.ID, Cron: "0 6 * * MON", Persona: "probe", ApprovePlan: true, Enabled: false, NextRunAt: &weekly, CreatedBy: "asha@example.com"})
+
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)

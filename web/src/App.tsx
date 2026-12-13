@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
-import { BarChart3, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, Sun, Warehouse } from "lucide-react";
+import { BarChart3, CalendarClock, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScrollText, Sun, Warehouse } from "lucide-react";
 import { get, post, setCSRF } from "@/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,8 @@ import ReposPage from "@/pages/Repos";
 import LicensePage from "@/pages/License";
 import ModelsPage from "@/pages/Models";
 import UsagePage from "@/pages/Usage";
+import SchedulesPage from "@/pages/Schedules";
+import AuditPage from "@/pages/Audit";
 
 const MeContext = createContext<Me | null>(null);
 
@@ -47,6 +49,8 @@ export default function App() {
             <Route path="/repos" element={<ReposPage />} />
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/usage" element={<UsagePage />} />
+            <Route path="/schedules" element={<SchedulesPage />} />
+            <Route path="/audit" element={<AuditPage />} />
             <Route path="/license" element={<LicensePage />} />
             <Route path="*" element={<p className="text-sm text-muted-foreground">There is no page here.</p>} />
           </Routes>
@@ -62,7 +66,9 @@ function TopBar() {
     { to: "/", label: "Tasks", icon: ListTodo, end: true },
     { to: "/repos", label: "Repositories", icon: Warehouse },
     { to: "/models", label: "Models", icon: Cpu },
+    { to: "/schedules", label: "Schedules", icon: CalendarClock },
     { to: "/usage", label: "Usage", icon: BarChart3 },
+    ...(me.role === "admin" ? [{ to: "/audit", label: "Audit", icon: ScrollText }] : []),
     { to: "/license", label: "Licence", icon: KeyRound },
   ];
   async function signOut() {
@@ -71,8 +77,8 @@ function TopBar() {
   }
   return (
     <header className="border-b bg-card">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4 sm:px-6">
-        <NavLink to="/" className="flex items-center gap-2 font-semibold">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
+        <NavLink to="/" className="flex shrink-0 items-center gap-2 font-semibold whitespace-nowrap">
           <img src="/assets/favicon.svg" alt="" className="size-6" />
           Zenith Console
         </NavLink>
@@ -82,12 +88,14 @@ function TopBar() {
               key={n.to}
               to={n.to}
               end={n.end}
+              title={n.label}
+              aria-label={n.label}
               className={({ isActive }) =>
                 cn("flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground", isActive && "bg-accent text-foreground")
               }
             >
               <n.icon className="size-4" aria-hidden />
-              <span className="hidden sm:inline">{n.label}</span>
+              <span className="hidden xl:inline">{n.label}</span>
             </NavLink>
           ))}
         </nav>
@@ -98,7 +106,14 @@ function TopBar() {
             </NavLink>
           </Button>
           <ThemeToggle />
-          <span className="hidden text-right text-xs leading-tight text-muted-foreground md:block">
+          <span
+            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-medium 2xl:hidden"
+            title={`${me.name || me.email} (${me.role})`}
+            aria-label={`Signed in as ${me.name || me.email}, ${me.role}`}
+          >
+            {initials(me.name || me.email)}
+          </span>
+          <span className="hidden text-right text-xs leading-tight whitespace-nowrap text-muted-foreground 2xl:block" title={me.email}>
             <span className="block text-foreground">{me.name || me.email}</span>
             {me.role}
           </span>
@@ -109,6 +124,11 @@ function TopBar() {
       </div>
     </header>
   );
+}
+
+function initials(s: string): string {
+  const parts = s.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
 function ThemeToggle() {

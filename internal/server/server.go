@@ -78,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerTasks(mux)
 	mux.HandleFunc("POST /webhooks/{id}", s.webhook)
 	s.registerModels(mux)
+	s.registerSchedules(mux)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such API"})
 	})

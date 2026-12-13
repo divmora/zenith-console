@@ -378,3 +378,58 @@ func TestModelsAndUsageContract(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleContract(t *testing.T) {
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, setClock := open(t)
+			base := time.Date(2026, 12, 14, 1, 0, 0, 0, time.UTC)
+			setClock(base)
+			h, _ := s.CreateHost(ctx, Host{Platform: PlatformGitHub, Name: "GH", BaseURL: "https://github.com", TokenEnv: "T"})
+			r, _ := s.CreateRepo(ctx, Repo{HostID: h.ID, Path: "acme/api", DefaultBranch: "main"})
+			if _, err := s.CreateSchedule(ctx, Schedule{Name: "x", RepoID: "6f1c2e7a-0000-4000-8000-000000000000", Cron: "0 2 * * *"}); !errors.Is(err, ErrNotFound) {
+				t.Errorf("schedule on a missing repo: %v", err)
+			}
+			at := base.Add(time.Hour)
+			sc, err := s.CreateSchedule(ctx, Schedule{Name: "nightly sentinel", RepoID: r.ID, Cron: "0 2 * * *", Persona: "sentinel", Enabled: true, NextRunAt: &at, CreatedBy: "boss"})
+			if err != nil || sc.ID == "" || !sc.Enabled {
+				t.Fatalf("CreateSchedule = %+v, %v", sc, err)
+			}
+			next := func(Schedule) *time.Time { n := at.Add(24 * time.Hour); return &n }
+			if got, err := s.ClaimDueSchedule(ctx, base, next); err != nil || got != nil {
+				t.Errorf("claim before due = %+v, %v", got, err)
+			}
+			got, err := s.ClaimDueSchedule(ctx, at.Add(time.Minute), next)
+			if err != nil || got == nil || got.ID != sc.ID || !got.NextRunAt.Equal(at.Add(24*time.Hour)) || got.LastRunAt == nil {
+				t.Fatalf("claim when due = %+v, %v", got, err)
+			}
+			if again, _ := s.ClaimDueSchedule(ctx, at.Add(time.Minute), next); again != nil {
+				t.Error("the same run was claimed twice")
+			}
+			tk, _ := s.CreateTask(ctx, Task{RepoPath: "acme/api", BaseBranch: "main", CreatedBy: "schedule:x"})
+			if err := s.SetScheduleTask(ctx, sc.ID, tk.ID); err != nil {
+				t.Fatal(err)
+			}
+			got2, _ := s.GetSchedule(ctx, sc.ID)
+			if got2.LastTaskID != tk.ID {
+				t.Errorf("LastTaskID = %q", got2.LastTaskID)
+			}
+			got2.Enabled, got2.Name = false, "renamed"
+			if u, err := s.UpdateSchedule(ctx, got2); err != nil || u.Enabled || u.Name != "renamed" || u.LastTaskID != tk.ID {
+				t.Errorf("UpdateSchedule = %+v, %v", u, err)
+			}
+			if c, _ := s.ClaimDueSchedule(ctx, at.Add(48*time.Hour), next); c != nil {
+				t.Error("a disabled schedule was claimed")
+			}
+			if list, _ := s.ListSchedules(ctx); len(list) != 1 {
+				t.Errorf("ListSchedules = %d", len(list))
+			}
+			// Removing the repository removes its schedules.
+			_ = s.DeleteRepo(ctx, r.ID)
+			if list, _ := s.ListSchedules(ctx); len(list) != 0 {
+				t.Errorf("schedules of a removed repo: %d", len(list))
+			}
+		})
+	}
+}

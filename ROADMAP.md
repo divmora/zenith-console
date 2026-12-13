@@ -23,6 +23,9 @@ Milestones from [docs/DESIGN.md](docs/DESIGN.md#7-milestones). Remove items once
 
 ## Next
 
-- [ ] **C5 Paid features**: Kubernetes executor, parallel tasks, scheduled runs, audit log view, metrics.
+- [x] **C5a Schedules and audit**: scheduled persona runs (cron, UTC, run now, skipped while the previous run is
+  unfinished) and the audit log page. Parallel tasks already come with a licence (no one-at-a-time limit).
+- [ ] **C5b Kubernetes executor**: a Job per task, the same sandbox steps, RBAC and a Helm chart.
+- [ ] **C5c Metrics**: Prometheus `/metrics`, long history (licence retention), a metrics page.
 - [ ] **Later**: a model proxy (pass-through per provider, Bedrock re-signed) so model keys never enter sandboxes.
 - [ ] **C6 Release**: license-portal product entry, Zoho items, docs site, image.

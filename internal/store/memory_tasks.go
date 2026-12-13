@@ -124,6 +124,11 @@ func (m *Memory) DeleteRepo(_ context.Context, id string) error {
 		return ErrNotFound
 	}
 	delete(m.repos, id)
+	for sid, sc := range m.sched {
+		if sc.RepoID == id {
+			delete(m.sched, sid)
+		}
+	}
 	for _, t := range m.tasks {
 		if t.RepoID == id {
 			t.RepoID = ""

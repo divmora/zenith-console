@@ -6,7 +6,7 @@ licence keys, and ELv2 forbids circumventing them. The agent it drives,
 [`zenith`](https://github.com/divmora/zenith), is Apache 2.0: never copy console code into the agent repo,
 and never put agent logic (prompts, tools, verification) in the console.
 
-The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C4** (C5, the paid features, is next).
+The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C5** in progress (schedules and the audit page done; the Kubernetes executor and metrics next).
 
 ## Layout
 
@@ -64,6 +64,9 @@ internal/store/       Store interface, Memory (tests), Postgres (pgx) with embed
 - **Usage and budgets:** usage is zenith's own count from the result (whole task), stored per task; cost uses the
   prices of the profile whose spec ran. Budgets (`budgets` feature) are checked before a task starts; what is left
   goes to zenith as `--max-tokens`. A usage read error lets the task run, as in code-review-console.
+- **Schedules** (`schedules` feature): cron in UTC via robfig/cron (five fields or descriptors, at most hourly);
+  `ClaimDueSchedule` moves the next run inside a `FOR UPDATE SKIP LOCKED` transaction, so instances never double-run;
+  a run is skipped while the previous task is unfinished.
 - **Webhooks:** `/webhooks/{host}` is unauthenticated except for the host's signature/secret (named by
   `webhook_secret_env`); deliveries are de-duplicated; tasks start only for allowed repositories and people with
   write access. Everything the console posts to an issue goes through `hosts.Sanitize`.
