@@ -101,15 +101,28 @@ func serve(log *slog.Logger) error {
 		return err
 	}
 	sb := cfg.Sandbox
+	var exec executor.Executor = &executor.Docker{Binary: sb.Docker, Network: sb.Network, CPUs: sb.CPUs, Memory: sb.Memory, PIDs: sb.PIDs}
+	if sb.Executor == "kubernetes" {
+		k, err := executor.NewKubernetes(sb.Kube.Kubeconfig)
+		if err != nil {
+			return err
+		}
+		k.Namespace, k.ServiceAccount, k.CPU, k.Memory = sb.Kube.Namespace, sb.Kube.ServiceAccount, sb.CPUs, sb.Memory
+		k.EphemeralStorage, k.NodeSelector, k.MaxLifetime = sb.Kube.EphemeralStorage, sb.Kube.NodeSelector, sb.TaskTimeout+15*time.Minute
+		exec = k
+		if !lic.Has(license.Kubernetes) {
+			log.Warn("the Kubernetes executor needs a Divmora licence with the kubernetes feature: tasks will not start until one is installed")
+		}
+	}
 	runner := &tasks.Runner{
 		Store: db, Lic: lic, Log: log,
-		Exec: &executor.Docker{Binary: sb.Docker, Network: sb.Network, CPUs: sb.CPUs, Memory: sb.Memory, PIDs: sb.PIDs},
+		Exec: exec,
 		Cfg: tasks.Config{Image: sb.Image, DefaultModel: sb.DefaultModel, PassEnv: sb.PassEnv,
 			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency},
 		PublicURL: cfg.PublicURL,
 		Models:    &models.Service{Store: db, Getenv: os.Getenv, LegacySpec: sb.DefaultModel},
 	}
-	log.Info("sandbox", "executor", "docker", "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv)
+	log.Info("sandbox", "executor", exec.Name(), "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv)
 	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv,
 		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel, Models: runner.Models}
 	go sweepSessions(ctx, db, log)

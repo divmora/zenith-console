@@ -63,6 +63,9 @@ func (r *Runner) publish(parent context.Context, t store.Task, o PublishOptions)
 	if t.Branch == "" || t.CommitSHA == "" || len(t.Result) == 0 {
 		return failed("the task has no commit to publish")
 	}
+	if err := r.executorAllowed(); err != nil {
+		return failed("%v", err)
+	}
 	g, err := r.target(parent, t)
 	if err != nil {
 		return failed("%v", err)

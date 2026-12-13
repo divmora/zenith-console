@@ -141,3 +141,26 @@ func TestSandbox(t *testing.T) {
 		}
 	}
 }
+
+func TestExecutorSettings(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil || c.Sandbox.Executor != "docker" || c.Sandbox.Kube.EphemeralStorage != "10Gi" || c.Sandbox.Kube.Namespace == "" {
+		t.Fatalf("defaults: %+v %v", c.Sandbox, err)
+	}
+	m := valid()
+	m["ZENITH_CONSOLE_EXECUTOR"] = "kubernetes"
+	m["ZENITH_CONSOLE_KUBE_NAMESPACE"] = "zenith"
+	m["ZENITH_CONSOLE_KUBE_NODE_SELECTOR"] = "pool=agents, zone=a"
+	if c, err = Load(env(m)); err != nil || c.Sandbox.Kube.Namespace != "zenith" || c.Sandbox.Kube.NodeSelector["zone"] != "a" {
+		t.Errorf("kubernetes: %+v %v", c.Sandbox.Kube, err)
+	}
+	for _, bad := range []map[string]string{{"ZENITH_CONSOLE_EXECUTOR": "local"}, {"ZENITH_CONSOLE_KUBE_NODE_SELECTOR": "pool"}} {
+		m := valid()
+		for k, v := range bad {
+			m[k] = v
+		}
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}

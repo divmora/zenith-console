@@ -246,6 +246,10 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		finish(store.Finish{Status: store.TaskError, Error: fmt.Sprintf(format, args...)})
 	}
 
+	if err := r.executorAllowed(); err != nil {
+		fail("%v", err)
+		return
+	}
 	target, err := r.target(parent, t)
 	if err != nil {
 		fail("%v", err)
@@ -544,6 +548,16 @@ func (r *Runner) usage(ctx context.Context, res protocol.Result) *store.TaskUsag
 		}
 	}
 	return u
+}
+
+// executorAllowed checks the licence for paid executors: Kubernetes needs
+// the kubernetes feature (checked per task, so a key that ends stops new
+// tasks, not running ones).
+func (r *Runner) executorAllowed() error {
+	if r.Exec.Name() == "kubernetes" {
+		return r.Lic.Require(license.Kubernetes)
+	}
+	return nil
 }
 
 func cmpStr(a, b string) string {

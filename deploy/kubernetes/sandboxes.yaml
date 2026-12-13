@@ -1,0 +1,62 @@
+# What the Kubernetes executor needs: a namespace for task sandboxes, a
+# service account for sandbox pods with no permissions (its token is never
+# mounted anyway), and a Role letting the console's service account manage
+# pods and exec into them there. Apply it, then run the console with
+#   ZENITH_CONSOLE_EXECUTOR=kubernetes
+#   ZENITH_CONSOLE_KUBE_NAMESPACE=zenith-sandboxes
+#   ZENITH_CONSOLE_KUBE_SERVICE_ACCOUNT=zenith-sandbox
+# Change the RoleBinding's subject to where the console runs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: zenith-sandboxes
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: zenith-sandbox
+  namespace: zenith-sandboxes
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: zenith-console-sandboxes
+  namespace: zenith-sandboxes
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  # exec: WebSocket (GET) and SPDY (POST) clients.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: zenith-console-sandboxes
+  namespace: zenith-sandboxes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: zenith-console-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: zenith-console
+    namespace: zenith-console
+---
+# Sandboxes accept no connections. Egress stays open (clone, model API,
+# package registries); limit it with your own policy if you can.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zenith-sandboxes-no-ingress
+  namespace: zenith-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: zenith-console
+  policyTypes: ["Ingress"]

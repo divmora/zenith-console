@@ -45,6 +45,15 @@ type Config struct {
 	TriggerLabel string
 }
 
+// Kube configures the Kubernetes executor.
+type Kube struct {
+	Kubeconfig       string // "" = in-cluster
+	Namespace        string
+	ServiceAccount   string
+	EphemeralStorage string
+	NodeSelector     map[string]string
+}
+
 // Sandbox configures the Docker executor that runs zenith for each task.
 type Sandbox struct {
 	// Docker is the docker CLI to call.
@@ -64,6 +73,11 @@ type Sandbox struct {
 	MaxConcurrency int
 	// DefaultModel is the zenith model spec used when a task names none.
 	DefaultModel string
+	// Executor is "docker" (default) or "kubernetes" (needs the kubernetes
+	// licence feature).
+	Executor string
+	// Kube configures the Kubernetes executor.
+	Kube Kube
 	// PassEnv names environment variables copied into every sandbox
 	// (model provider credentials, ZENITH_MODEL). Until the model proxy
 	// (C4) this is how the agent reaches its model.
@@ -132,6 +146,13 @@ func Load(getenv func(string) string) (*Config, error) {
 			TaskTimeout:  DefaultTaskTimeout,
 			DefaultModel: get("DEFAULT_MODEL"),
 			PassEnv:      list(get("SANDBOX_PASS_ENV")),
+			Executor:     firstNonEmpty(get("EXECUTOR"), "docker"),
+			Kube: Kube{
+				Kubeconfig:       get("KUBECONFIG"),
+				Namespace:        firstNonEmpty(get("KUBE_NAMESPACE"), inClusterNamespace(), "default"),
+				ServiceAccount:   get("KUBE_SERVICE_ACCOUNT"),
+				EphemeralStorage: firstNonEmpty(get("KUBE_EPHEMERAL_STORAGE"), "10Gi"),
+			},
 		},
 		OIDC: OIDC{
 			Issuer:               get("OIDC_ISSUER"),
@@ -196,6 +217,20 @@ func Load(getenv func(string) string) (*Config, error) {
 			}
 		}
 	}
+	if c.Sandbox.Executor != "docker" && c.Sandbox.Executor != "kubernetes" {
+		errs = append(errs, fmt.Errorf("%sEXECUTOR must be docker or kubernetes, got %q", Prefix, c.Sandbox.Executor))
+	}
+	if v := get("KUBE_NODE_SELECTOR"); v != "" {
+		c.Sandbox.Kube.NodeSelector = map[string]string{}
+		for _, kv := range list(v) {
+			k, val, ok := strings.Cut(kv, "=")
+			if !ok || k == "" {
+				errs = append(errs, fmt.Errorf("%sKUBE_NODE_SELECTOR: %q is not key=value", Prefix, kv))
+				continue
+			}
+			c.Sandbox.Kube.NodeSelector[k] = val
+		}
+	}
 	for _, n := range c.Sandbox.PassEnv {
 		if !EnvName(n) {
 			errs = append(errs, fmt.Errorf("%sSANDBOX_PASS_ENV: %q is not an environment variable name the console may pass on", Prefix, n))
@@ -245,6 +280,15 @@ func DatabaseURLFromEnv() (string, error) {
 		return "", errors.New(Prefix + "DATABASE_URL is required")
 	}
 	return u, nil
+}
+
+// inClusterNamespace is the console's own namespace when it runs in a pod.
+func inClusterNamespace() string {
+	b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // envName is an environment variable name.

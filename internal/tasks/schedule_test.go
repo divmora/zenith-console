@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,5 +70,30 @@ func TestSchedulesNeedTheFeature(t *testing.T) {
 	e.r.runSchedules(ctx)
 	if got, _ := e.st.GetSchedule(ctx, sc.ID); got.LastRunAt != nil {
 		t.Error("a schedule ran on the free core")
+	}
+}
+
+// kubeNamed makes the fake executor look like the Kubernetes one.
+type kubeNamed struct{ *executortest.Fake }
+
+func (kubeNamed) Name() string { return "kubernetes" }
+
+func TestKubernetesNeedsTheFeature(t *testing.T) {
+	e := setup(t, nil, nil)
+	e.r.Exec = kubeNamed{e.fake}
+	tk := e.task(t, nil)
+	e.start(t)
+	got := e.wait(t, tk.ID, finished)
+	if got.Status != store.TaskError || !strings.Contains(got.Error, `"kubernetes" feature`) || len(e.fake.JobsSeen()) != 0 {
+		t.Errorf("free core on Kubernetes: %s %q, %d sandboxes", got.Status, got.Error, len(e.fake.JobsSeen()))
+	}
+	lic, _ := licensetest.Plan(t, "enterprise")
+	e2 := setup(t, lic, nil)
+	e2.r.Exec = kubeNamed{e2.fake}
+	e2.fake.Default = executortest.Script{Lines: [][]byte{resultEvent(1, "done", false)}}
+	tk2 := e2.task(t, nil)
+	e2.start(t)
+	if got := e2.wait(t, tk2.ID, finished); got.Status != store.TaskDone {
+		t.Errorf("licensed Kubernetes: %s %q", got.Status, got.Error)
 	}
 }
