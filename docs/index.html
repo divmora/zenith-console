@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zenith Console — run the Zenith coding agent for your team, on your infrastructure</title>
+<meta name="description" content="Self-hosted control plane for the Zenith coding agent: tasks from the browser or from issues, sandboxed runs in Docker or Kubernetes, plan review, live progress, pull requests, model profiles, budgets and metrics.">
+<meta property="og:title" content="Zenith Console by Divmora">
+<meta property="og:description" content="Hand tasks to an AI coding agent from the browser or an issue, review its plan, watch it work and open the pull request. Self-hosted.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://divmora.github.io/zenith-console/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%235b4fd6'/><path d='M9 10h14L11 22h12' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/><circle cx='23' cy='9' r='2.2' fill='%23ffd166'/></svg>">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-z" viewBox="0 0 24 24"><path d="M6 7h12L7 17h11"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 01-2 2H4a2 2 0 01-2-2v-6z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-approve" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6a3 3 0 003 3h6M18 15V9"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.3 7L12 12l8.7-5M12 22V12"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 00-1.3-3.2 4.2 4.2 0 00-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 00-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 00-.1 3.2A4.6 4.6 0 004 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="logo"><svg class="i"><use href="#i-z"/></svg></span>Zenith Console</a>
+    <nav>
+      <a href="#features" class="hide-sm">Features</a>
+      <a href="#how" class="hide-sm">How it works</a>
+      <a href="#quickstart">Quick start</a>
+      <a href="#plans">Free and paid</a>
+      <a href="#security" class="hide-sm">Security</a>
+      <a href="https://github.com/divmora/zenith-console">GitHub</a>
+    </nav>
+    <button class="theme" id="theme" title="Toggle light/dark" aria-label="Toggle light or dark theme"><svg class="i"><use href="#i-sun"/></svg></button>
+  </div>
+</header>
+
+<main id="top">
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <span class="pill">Self-hosted · <b>Elastic License 2.0</b> · free core, paid features</span>
+      <h1>Hand tasks to an agent. <span class="grad">Review the pull request.</span></h1>
+      <p class="lead">Zenith Console runs the open-source <a href="https://divmora.github.io/zenith/">Zenith</a> coding agent for your team. Give it a task from the browser or from an issue, review its plan if you like, watch it work in a sandbox, read the diff and open the pull request. It runs on your infrastructure, with your models and your code host.</p>
+      <div class="cta">
+        <a class="btn primary" href="#quickstart">Get started <svg class="i"><use href="#i-arrow"/></svg></a>
+        <a class="btn" href="https://github.com/divmora/zenith-console"><svg class="i"><use href="#i-gh"/></svg> View on GitHub</a>
+        <a class="btn" href="https://github.com/divmora/zenith-console/releases">Releases</a>
+      </div>
+      <div class="install"><span class="dollar">$</span><code id="install-cmd">docker pull ghcr.io/divmora/zenith-console:0.1.0<!-- x-release-please-version --></code><button class="copy" data-copy="install-cmd">Copy</button></div>
+    </div>
+
+    <div class="mock" aria-label="An issue comment starting a task">
+      <div class="bar"><i></i><i></i><i></i><span>acme/payments-api · issue #57</span></div>
+<div class="term"><span class="p">@ravi</span>  <span class="hi">/zenith plan fix the coupon applied twice on reload</span>
+
+<span class="p">zenith</span> Zenith is on it. It will propose a plan first.
+        Follow it here: https://zenith.acme.dev/tasks/3f9a…
+
+<span class="p">zenith</span> Zenith proposes this plan:
+        &gt; 1. Make <span class="hi">applyCoupon</span> idempotent per cart
+        &gt; 2. Add a regression test for reloads
+        Approve it or ask for changes in the console.
+
+<span class="dim">        … approved in the console by @asha …</span>
+
+<span class="p">zenith</span> Zenith finished: the change is on branch
+        <span class="hi">zenith/fix-coupon-reload-8c41</span>. <span class="ok">✓</span> zenith's checks passed.
+
+<span class="p">zenith</span> Pull request opened: acme/payments-api#128</div>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="alt">
+  <div class="wrap">
+    <div class="eyebrow">What you get</div>
+    <h2>The agent, run the way a team needs it</h2>
+    <p class="sub">The console never reimplements the agent: it runs the <code>zenith</code> CLI in a sandbox per task and keeps everything around it.</p>
+    <div class="grid g3">
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-inbox"/></svg></div><h3>Tasks from anywhere</h3><p>A form in the browser, the API, a <code>zenith</code> label on an issue or a <code>/zenith …</code> comment, on GitHub or GitLab. Only people with write access can start one.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-approve"/></svg></div><h3>Plan review in the browser</h3><p>Ask for a plan first. Approve it with a note or ask for a new one; the next run resumes from the saved checkpoint in a fresh sandbox.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-eye"/></svg></div><h3>Watch it work</h3><p>Steps, tool calls, checks and warnings stream live. The result says whether zenith verified the change, and the diff is a click away.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-git"/></svg></div><h3>Pull requests, from a separate step</h3><p>“Open pull request” pushes the branch from its own short-lived sandbox. The agent never holds your code-host token. Unverified work opens as a draft.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-box"/></svg></div><h3>A sandbox per task</h3><p>Docker on the free core, Kubernetes with a licence: no privileges, no capabilities, CPU, memory and disk limits, and secrets that never appear in a container spec.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-cpu"/></svg></div><h3>Your models, your keys</h3><p>Model profiles for any zenith provider (Bedrock, Anthropic, OpenAI, Gemini, gateways), a default and fallbacks. Keys stay in your environment, named, never stored.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-chart"/></svg></div><h3>Usage, cost and budgets</h3><p>Tokens and cost per task and repository. Daily token budgets stop a task before it starts over budget and cap the ones that run.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-clock"/></svg></div><h3>Schedules</h3><p>Run a persona on a schedule: Sentinel every night, test gaps every Monday. A run is skipped while the last one is still going.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-shield"/></svg></div><h3>Built for teams</h3><p>OIDC single sign-on, admin, approver and member roles, an audit log, Prometheus metrics and a metrics page.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="eyebrow">How it works</div>
+    <h2>One task, one sandbox, one branch</h2>
+    <ol class="flow">
+      <li><h3>Intake</h3><p>From the browser, the API, an issue label or a <code>/zenith</code> comment. The repository must be on the allowlist.</p></li>
+      <li><h3>Queue</h3><p>Tasks wait in PostgreSQL; the licence decides how many run at once (one on the free core). Instances share the queue.</p></li>
+      <li><h3>Sandbox</h3><p>A container or pod clones the repository with the host token; zenith then runs without it, with only its model key.</p></li>
+      <li><h3>Plan</h3><p>Optionally, zenith proposes a plan and stops. You approve it or send feedback in the console.</p></li>
+      <li><h3>Work and verify</h3><p>zenith edits, runs your project's checks and commits on a new branch. Events stream to the console as they happen.</p></li>
+      <li><h3>Review</h3><p>The console keeps the result, the diff and a bundle of the commit; the sandbox is removed.</p></li>
+      <li><h3>Publish</h3><p>A separate sandbox pushes the commit and opens the pull request. The issue gets a comment with the link.</p></li>
+      <li><h3>Account</h3><p>Tokens, cost, outcomes and the audit trail stay in the console for reports and budgets.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section id="quickstart" class="alt">
+  <div class="wrap">
+    <div class="eyebrow">Quick start</div>
+    <h2>Running in a few minutes</h2>
+    <p class="sub">You need Docker, an OIDC provider (Google, Entra ID, Okta, Keycloak, GitLab…) and a model. Register <code>http://localhost:8080/auth/callback</code> as the redirect URI.</p>
+    <div class="grid g1">
+      <div class="codeblock"><div class="ttl">Docker Compose <button class="copy" data-copy="qs">Copy</button></div><pre id="qs"><span class="c"># the compose file and an example .env are in the repository</span>
+git clone https://github.com/divmora/zenith-console && cd zenith-console
+cp examples/console.env .env   <span class="c"># OIDC issuer, client, your email, a secret,</span>
+                              <span class="c"># GITHUB_TOKEN and your model's key</span>
+DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d
+<span class="c"># open http://localhost:8080 → Repositories → add the host and a repository
+# → Models → add a model → New task</span></pre></div>
+    </div>
+  </div>
+</section>
+
+<section id="plans">
+  <div class="wrap">
+    <div class="eyebrow">Free and paid</div>
+    <h2>Free to self-host. Paid features need a key.</h2>
+    <p class="sub">The line between free and paid is by feature, never by environment. A licence key that ends turns paid features off after a grace period; it never stops the free core or locks your data.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Free core</th><th>With a Divmora licence (Enterprise)</th></tr></thead>
+      <tbody>
+        <tr><td>One code host (GitHub or GitLab)</td><td>Multiple code hosts and bot identities</td></tr>
+        <tr><td>Tasks from the browser, the API and issues</td><td>Scheduled and recurring persona runs</td></tr>
+        <tr><td>Plan review, live progress, pull requests</td><td>Kubernetes executor</td></tr>
+        <tr><td>Docker sandboxes, one task at a time</td><td>Parallel tasks</td></tr>
+        <tr><td>Model profiles, usage and cost</td><td>Daily token budgets</td></tr>
+        <tr><td>OIDC sign-in (admins and members by email)</td><td>SSO domain and group rules, approver role</td></tr>
+        <tr><td>30 days of task history</td><td>Long history, metrics and Prometheus, audit log</td></tr>
+      </tbody>
+    </table></div>
+    <p class="sub" style="margin-top:18px">Licences are per instance, yearly, quarterly or monthly, with a trial. Ask <a href="mailto:sales@divmora.com">sales@divmora.com</a>.</p>
+  </div>
+</section>
+
+<section id="security" class="alt">
+  <div class="wrap">
+    <div class="eyebrow">Security model</div>
+    <h2>The agent runs untrusted code. It never holds your tokens.</h2>
+    <div class="grid g2">
+      <div class="card"><ul class="check">
+        <li><svg class="i"><use href="#i-check"/></svg><span><b>Tokens stay with the console:</b> only clone steps and the separate publish step get the code-host token; the agent's sandbox never does.</span></li>
+        <li><svg class="i"><use href="#i-check"/></svg><span><b>Named secrets, never stored:</b> hosts, webhooks and model profiles name environment variables; the database holds no key.</span></li>
+        <li><svg class="i"><use href="#i-check"/></svg><span><b>Contained sandboxes:</b> no privileges or capabilities, resource limits, and on Kubernetes secrets only on the exec's stdin, never in a pod spec or audit log.</span></li>
+      </ul></div>
+      <div class="card"><ul class="check">
+        <li><svg class="i"><use href="#i-check"/></svg><span><b>Safe issue comments:</b> everything the console posts has mentions and GitLab quick actions neutralised.</span></li>
+        <li><svg class="i"><use href="#i-check"/></svg><span><b>Signed webhooks:</b> GitHub signatures or GitLab secret tokens, deliveries de-duplicated, only allowed repositories and people with write access.</span></li>
+        <li><svg class="i"><use href="#i-check"/></svg><span><b>Strict web UI:</b> OIDC with PKCE, CSRF on every change, a CSP with no inline scripts or styles. See <a href="https://github.com/divmora/zenith-console/blob/main/SECURITY.md">SECURITY.md</a>.</span></li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="console">
+      <div>
+        <h2 style="margin:0">Just want the agent?</h2>
+        <p>Zenith itself is a single CLI under Apache 2.0: run a task from a terminal or a CI job, no console needed.</p>
+      </div>
+      <a class="btn primary" href="https://divmora.github.io/zenith/">Zenith, the agent <svg class="i"><use href="#i-arrow"/></svg></a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Zenith Console by <a href="https://divmora.com">DIVMORA Technologies</a> · Elastic License 2.0</span>
+    <span><a href="https://github.com/divmora/zenith-console">GitHub</a> · <a href="https://github.com/divmora/zenith-console/blob/main/docs/DESIGN.md">Design</a> · <a href="https://github.com/divmora/zenith-console/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/divmora/zenith-console/blob/main/CONTRIBUTING.md">Contributing</a></span>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
