@@ -42,6 +42,8 @@ type Config struct {
 	// no heartbeat for StaleAfter is ended as stale.
 	HeartbeatEvery time.Duration
 	StaleAfter     time.Duration
+	// ScheduleEvery is how often due schedules are checked.
+	ScheduleEvery time.Duration
 }
 
 // Defaults for Config fields left zero.
@@ -119,6 +121,9 @@ func (r *Runner) init() {
 		if c.HeartbeatEvery == 0 {
 			c.HeartbeatEvery = 10 * time.Second
 		}
+		if c.ScheduleEvery == 0 {
+			c.ScheduleEvery = 30 * time.Second
+		}
 		if c.StaleAfter == 0 {
 			c.StaleAfter = 2 * time.Minute
 		}
@@ -158,6 +163,9 @@ func (r *Runner) Run(ctx context.Context) {
 	defer poll.Stop()
 	maintain := time.NewTicker(time.Minute)
 	defer maintain.Stop()
+	schedules := time.NewTicker(r.Cfg.ScheduleEvery)
+	defer schedules.Stop()
+	r.runSchedules(ctx)
 	for {
 		r.claimAll(ctx)
 		select {
@@ -166,6 +174,8 @@ func (r *Runner) Run(ctx context.Context) {
 			return
 		case <-r.wake:
 		case <-poll.C:
+		case <-schedules.C:
+			r.runSchedules(ctx)
 		case <-maintain.C:
 			r.maintain(ctx)
 		}

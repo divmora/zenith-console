@@ -23,6 +23,7 @@ type Memory struct {
 	events   map[string][]TaskEvent
 	delivery map[string]time.Time
 	profiles map[string]ModelProfile
+	sched    map[string]Schedule
 }
 
 // NewMemory returns an empty in-memory store.

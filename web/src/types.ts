@@ -75,7 +75,7 @@ export interface Task {
   has_bundle: boolean;
   has_checkpoint: boolean;
   approve_plan?: boolean;
-  source?: "issue";
+  source?: "issue" | "schedule";
   model_spec?: string;
   input_tokens: number;
   output_tokens: number;
@@ -240,4 +240,29 @@ export interface UsageReport {
     used_today: number;
     today_by_repo: RepoUsage[];
   };
+}
+
+export interface Schedule {
+  id: string;
+  name: string;
+  repo_id: string;
+  cron: string;
+  task?: string;
+  persona?: string;
+  model?: string;
+  approve_plan?: boolean;
+  enabled: boolean;
+  next_run_at?: string;
+  last_run_at?: string;
+  last_task_id?: string;
+  created_by: string;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  details: Record<string, unknown>;
 }

@@ -50,6 +50,7 @@ const (
 type Store interface {
 	TaskStore
 	ModelStore
+	ScheduleStore
 
 	CreateSession(ctx context.Context, hash []byte, s Session) error
 	// GetSession returns an unexpired session.

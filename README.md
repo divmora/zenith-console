@@ -2,7 +2,7 @@
 
 Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmora's autonomous coding agent. Give it a task from the UI, the API or an issue; the console runs the Zenith agent in a sandbox, shows you its plan and its work live, and opens the pull request when you approve.
 
-> **Status: early development (C4).** Sign in, add a code host and repositories, give the agent tasks from the console
+> **Status: early development (C5).** Sign in, add a code host and repositories, give the agent tasks from the console
 > or from issues, review its plan first if you like, follow it live, read the diff and open the pull request. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start (Docker Compose)
@@ -75,6 +75,15 @@ environment and its own process can't be read through `/proc`).
 **Usage** shows tokens and cost per repository, as zenith counted them. With a licence that has `budgets`, admins set
 daily token budgets (UTC) for all repositories and for each repository: a task that would start over a budget doesn't
 start, and a running one is given what is left (`--max-tokens`).
+
+### Schedules and the audit log (paid)
+
+With the `schedules` feature, admins add schedules on the **Schedules** page: a repository, a cron expression in UTC
+(`0 2 * * *`, `0 6 * * MON`, `@every 12h`; at most once an hour), and a persona or task (optionally a model and plan
+review). A run is skipped while the schedule's previous task is still queued or running; **Run now** starts one at
+once. Schedules wait while the licence lacks the feature and run again when it has it.
+
+The audit log records every sign-in and change; with the `audit` feature admins read it on the **Audit** page.
 
 ### From issues
 
