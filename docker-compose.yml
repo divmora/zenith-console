@@ -1,0 +1,33 @@
+# Local evaluation: the console + PostgreSQL. Put the ZENITH_CONSOLE_OIDC_*
+# values for your identity provider and a 32+ character
+# ZENITH_CONSOLE_SECRET in a .env file next to this one (see
+# examples/console.env), then `docker compose up`.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: zc
+      POSTGRES_PASSWORD: zc
+      POSTGRES_DB: zc
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "zc"]
+      interval: 5s
+      retries: 10
+
+  console:
+    build: .
+    image: ghcr.io/divmora/zenith-console:dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    env_file: .env
+    environment:
+      ZENITH_CONSOLE_DATABASE_URL: postgres://zc:zc@postgres:5432/zc?sslmode=disable
+      ZENITH_CONSOLE_PUBLIC_URL: ${ZENITH_CONSOLE_PUBLIC_URL:-http://localhost:8080}
+
+volumes:
+  pgdata:
