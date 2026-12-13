@@ -79,7 +79,10 @@ export default function TasksPage() {
                     {t.repo_path}
                     <span className="text-muted-foreground">@{t.base_branch}</span>
                   </TableCell>
-                  <TableCell className="hidden truncate text-xs text-muted-foreground lg:table-cell">{t.created_by}</TableCell>
+                  <TableCell className="hidden truncate text-xs text-muted-foreground lg:table-cell">
+                    {t.created_by.replace(/^(github|gitlab):/, "@")}
+                    {t.source === "issue" && t.issue_number ? <span className="block">issue #{t.issue_number}</span> : null}
+                  </TableCell>
                   <TableCell className="text-right text-xs text-muted-foreground">
                     <span className="block" title={t.created_at}>
                       {ago(t.created_at)}

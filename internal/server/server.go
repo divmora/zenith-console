@@ -18,6 +18,7 @@ import (
 
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/ee/license"
+	"github.com/divmora/zenith-console/internal/hosts"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
 	"github.com/divmora/zenith-console/internal/version"
@@ -48,6 +49,12 @@ type Server struct {
 	Tasks *tasks.Runner
 	// Getenv reads the console's environment (to check host tokens).
 	Getenv func(string) string
+	// PublicURL is where people open the console (webhook URLs shown to admins).
+	PublicURL string
+	// TriggerLabel starts a task when added to an issue ("zenith" when empty).
+	TriggerLabel string
+	// Hosts calls code host APIs (hosts.New() when nil).
+	Hosts *hosts.Client
 }
 
 // Handler returns the HTTP handler for all routes.
@@ -66,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/license", s.Auth.Require(auth.RoleAdmin, s.putLicense))
 	mux.HandleFunc("GET /api/v1/audit", s.Auth.Require(auth.RoleAdmin, s.audit))
 	s.registerTasks(mux)
+	mux.HandleFunc("POST /webhooks/{id}", s.webhook)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such API"})
 	})

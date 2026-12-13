@@ -121,7 +121,18 @@ export default function TaskPage() {
                 <GitBranch className="size-3.5" /> {task.branch}
               </span>
             )}
-            <span>by {task.created_by}</span>
+            <span>
+              by {task.created_by.replace(/^(github|gitlab):/, "@")}
+              {task.source === "issue" && task.issue_number ? (
+                <>
+                  {" "}
+                  from{" "}
+                  <a href={task.issue_url} target="_blank" rel="noreferrer noopener" className="text-primary hover:underline">
+                    issue #{task.issue_number}
+                  </a>
+                </>
+              ) : null}
+            </span>
             <span title={when(task.created_at)}>
               {task.started_at ? "ran " + duration(task.started_at, task.finished_at) : running ? "waiting to start" : "never started"}
             </span>

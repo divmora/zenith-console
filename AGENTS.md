@@ -6,7 +6,7 @@ licence keys, and ELv2 forbids circumventing them. The agent it drives,
 [`zenith`](https://github.com/divmora/zenith), is Apache 2.0: never copy console code into the agent repo,
 and never put agent logic (prompts, tools, verification) in the console.
 
-The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C2** (C3, triggers from issues and webhooks, is next).
+The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C3** (C4, the model proxy, is next).
 
 ## Layout
 
@@ -23,6 +23,8 @@ web/                  the web UI: React 18 + Vite + Tailwind 4, shadcn-style com
                       CSP allows no inline styles), pnpm; `make web` builds it into internal/server/ui
 internal/tasks/       the runner: claims queued tasks within the concurrency limit, heartbeats, cancel,
                       stale-task recovery, history retention; Hub wakes event streams
+internal/hosts/       code host APIs the console calls itself: issue comments (through Sanitize, copied from
+                      zenith), GitLab membership checks
 internal/executor/    sandboxes: Docker (volume per task, clone container with the token, zenith container
                       without it); executortest/ is a scripted fake
 internal/store/       Store interface, Memory (tests), Postgres (pgx) with embedded migrations
@@ -54,6 +56,9 @@ internal/store/       Store interface, Memory (tests), Postgres (pgx) with embed
 - **The console reads zenith, it doesn't reimplement it:** tasks run `zenith run --events -`; the console stores each
   event line as zenith wrote it and takes the outcome from the `task_finished` event's result
   (`github.com/divmora/zenith/pkg/protocol`).
+- **Webhooks:** `/webhooks/{host}` is unauthenticated except for the host's signature/secret (named by
+  `webhook_secret_env`); deliveries are de-duplicated; tasks start only for allowed repositories and people with
+  write access. Everything the console posts to an issue goes through `hosts.Sanitize`.
 - **A finished task has no sandbox left:** the runner removes it before recording the outcome.
 
 ## Verification

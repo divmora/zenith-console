@@ -21,6 +21,7 @@ type Memory struct {
 	repos    map[string]Repo
 	tasks    map[string]*memTask
 	events   map[string][]TaskEvent
+	delivery map[string]time.Time
 }
 
 // NewMemory returns an empty in-memory store.

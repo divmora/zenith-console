@@ -273,3 +273,45 @@ func TestPlanAndPublishContract(t *testing.T) {
 		})
 	}
 }
+
+func TestTriggerContract(t *testing.T) {
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, setClock := open(t)
+			base := time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)
+			setClock(base)
+			h, _ := s.CreateHost(ctx, Host{Platform: PlatformGitHub, Name: "GH", BaseURL: "https://github.com", TokenEnv: "T", WebhookSecretEnv: "WH"})
+			if got, _ := s.GetHost(ctx, h.ID); got.WebhookSecretEnv != "WH" {
+				t.Errorf("WebhookSecretEnv = %q", got.WebhookSecretEnv)
+			}
+			r, _ := s.CreateRepo(ctx, Repo{HostID: h.ID, Path: "Acme/Demo", DefaultBranch: "main"})
+			if got, err := s.FindRepo(ctx, h.ID, "acme/demo"); err != nil || got.ID != r.ID {
+				t.Errorf("FindRepo = %+v, %v", got, err)
+			}
+			if _, err := s.FindRepo(ctx, h.ID, "acme/other"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("FindRepo(other) = %v", err)
+			}
+			tk, _ := s.CreateTask(ctx, Task{RepoID: r.ID, HostID: h.ID, RepoPath: r.Path, BaseBranch: "main", Prompt: "p", CreatedBy: "github:octo",
+				Source: SourceIssue, IssueNumber: 12, IssueURL: "https://github.com/Acme/Demo/issues/12", ProjectID: "987"})
+			if got, _ := s.GetTask(ctx, tk.ID); got.Source != SourceIssue || got.IssueNumber != 12 || got.IssueURL == "" || got.ProjectID != "987" {
+				t.Errorf("issue task = %+v", got)
+			}
+			for i, want := range []bool{true, false} {
+				if ok, err := s.NewDelivery(ctx, h.ID, "d-1"); err != nil || ok != want {
+					t.Errorf("NewDelivery #%d = %v, %v", i, ok, err)
+				}
+			}
+			if ok, _ := s.NewDelivery(ctx, h.ID, "d-2"); !ok {
+				t.Error("another delivery is new")
+			}
+			setClock(base.Add(48 * time.Hour))
+			if n, err := s.DeleteDeliveriesBefore(ctx, base.Add(time.Hour)); err != nil || n != 2 {
+				t.Errorf("DeleteDeliveriesBefore = %d, %v", n, err)
+			}
+			if ok, _ := s.NewDelivery(ctx, h.ID, "d-1"); !ok {
+				t.Error("a forgotten delivery is new again")
+			}
+		})
+	}
+}

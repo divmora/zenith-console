@@ -105,9 +105,11 @@ func serve(log *slog.Logger) error {
 		Exec: &executor.Docker{Binary: sb.Docker, Network: sb.Network, CPUs: sb.CPUs, Memory: sb.Memory, PIDs: sb.PIDs},
 		Cfg: tasks.Config{Image: sb.Image, DefaultModel: sb.DefaultModel, PassEnv: sb.PassEnv,
 			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency},
+		PublicURL: cfg.PublicURL,
 	}
 	log.Info("sandbox", "executor", "docker", "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv)
-	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv}
+	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv,
+		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel}
 	go sweepSessions(ctx, db, log)
 	runnerDone := make(chan struct{})
 	go func() { runner.Run(ctx); close(runnerDone) }()

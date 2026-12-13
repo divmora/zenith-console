@@ -17,7 +17,7 @@ import (
 
 // withRunner adds a task runner with a fake executor, running until the
 // test ends.
-func (e *env) withRunner(t *testing.T, script executortest.Script) *executortest.Fake {
+func (e *env) withRunner(t *testing.T, script executortest.Script, configure ...func(*tasks.Runner)) *executortest.Fake {
 	t.Helper()
 	vars := map[string]string{"GH_TOKEN": "ghs_token", "GL_TOKEN": "glpat"}
 	fake := &executortest.Fake{Default: script}
@@ -25,6 +25,9 @@ func (e *env) withRunner(t *testing.T, script executortest.Script) *executortest
 		Cfg: tasks.Config{Image: "zenith:test", TaskTimeout: time.Minute, Poll: 20 * time.Millisecond, HeartbeatEvery: 20 * time.Millisecond}}
 	e.srv.Tasks = r
 	e.srv.Getenv = func(k string) string { return vars[k] }
+	for _, c := range configure {
+		c(r)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()

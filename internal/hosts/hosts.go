@@ -1,0 +1,143 @@
+// Package hosts talks to code host APIs (GitHub and GitLab) for what the
+// console itself does there: commenting on issues and checking who may
+// start a task. Pushing and pull requests stay with `zenith publish`.
+package hosts
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/divmora/zenith-console/internal/store"
+)
+
+// APIBase is the host's REST API base URL.
+func APIBase(h store.Host) string {
+	if h.APIURL != "" {
+		return strings.TrimRight(h.APIURL, "/")
+	}
+	base := strings.TrimRight(h.BaseURL, "/")
+	if h.Platform == store.PlatformGitLab {
+		return base + "/api/v4"
+	}
+	if u, err := url.Parse(base); err == nil && u.Host == "github.com" {
+		return "https://api.github.com"
+	}
+	return base + "/api/v3"
+}
+
+// Client calls code host APIs.
+type Client struct {
+	HTTP *http.Client
+}
+
+// New returns a client with timeouts that never follows redirects (the
+// token must not go anywhere else).
+func New() *Client {
+	return &Client{HTTP: &http.Client{
+		Timeout:       20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// Error is a failed API call.
+type Error struct {
+	Status int
+	Body   string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("code host API: HTTP %d: %s", e.Status, e.Body) }
+
+func (c *Client) do(ctx context.Context, method, u, token string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "zenith-console")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		msg := strings.TrimSpace(string(data))
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		return &Error{Status: resp.StatusCode, Body: msg}
+	}
+	if out != nil {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+// Issue names an issue on a host.
+type Issue struct {
+	Host      store.Host
+	RepoPath  string // owner/name or group/project
+	ProjectID string // GitLab's numeric project ID ("" = use the path)
+	Number    int    // GitHub number, GitLab iid
+}
+
+func (i Issue) gitlabProject() string {
+	if i.ProjectID != "" {
+		return i.ProjectID
+	}
+	return url.PathEscape(i.RepoPath)
+}
+
+// Comment posts body on the issue, after Sanitize: no mentions, no GitLab
+// quick actions (the text is partly the agent's).
+func (c *Client) Comment(ctx context.Context, token string, i Issue, body string) error {
+	body = Sanitize(body)
+	base := APIBase(i.Host)
+	if i.Host.Platform == store.PlatformGitLab {
+		return c.do(ctx, "POST", base+"/projects/"+i.gitlabProject()+"/issues/"+strconv.Itoa(i.Number)+"/notes", token, map[string]string{"body": body}, nil)
+	}
+	owner, name, ok := strings.Cut(i.RepoPath, "/")
+	if !ok {
+		return errors.New("hosts: a GitHub repository is owner/name")
+	}
+	return c.do(ctx, "POST", base+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name)+"/issues/"+strconv.Itoa(i.Number)+"/comments",
+		token, map[string]string{"body": body}, nil)
+}
+
+// GitLab access levels.
+const GitLabDeveloper = 30
+
+// GitLabAccess returns a user's access level in a GitLab project (0 when
+// they are not a member).
+func (c *Client) GitLabAccess(ctx context.Context, token string, h store.Host, projectID string, userID int64) (int, error) {
+	var m struct {
+		AccessLevel int `json:"access_level"`
+	}
+	err := c.do(ctx, "GET", APIBase(h)+"/projects/"+url.PathEscape(projectID)+"/members/all/"+strconv.FormatInt(userID, 10), token, nil, &m)
+	var he *Error
+	if errors.As(err, &he) && he.Status == http.StatusNotFound {
+		return 0, nil
+	}
+	return m.AccessLevel, err
+}

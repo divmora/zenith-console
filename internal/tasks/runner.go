@@ -21,6 +21,7 @@ import (
 
 	"github.com/divmora/zenith-console/internal/ee/license"
 	"github.com/divmora/zenith-console/internal/executor"
+	"github.com/divmora/zenith-console/internal/hosts"
 	"github.com/divmora/zenith-console/internal/store"
 )
 
@@ -59,6 +60,10 @@ type Runner struct {
 	Getenv func(string) string
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
+	// Hosts comments on the issues tasks came from (hosts.New() when nil).
+	Hosts *hosts.Client
+	// PublicURL is the console's address, for links in those comments.
+	PublicURL string
 
 	id   string
 	wake chan struct{}
@@ -191,6 +196,9 @@ func (r *Runner) maintain(ctx context.Context) {
 	} else if n > 0 {
 		r.Log.Warn("ended tasks whose console stopped", "count", n)
 	}
+	if _, err := r.Store.DeleteDeliveriesBefore(ctx, r.Now().Add(-7*24*time.Hour)); err != nil {
+		r.Log.Warn("forget webhook deliveries", "error", err)
+	}
 	if days := r.Lic.Limits().RetentionDays; days > 0 {
 		if n, err := r.Store.DeleteTasksBefore(ctx, r.Now().AddDate(0, 0, -days)); err != nil {
 			r.Log.Warn("history retention", "error", err)
@@ -215,6 +223,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		}
 		r.Hub.Notify(t.ID)
 		log.Info("task finished", "status", f.Status, "error", f.Error)
+		r.NotifyIssue(t, "finished")
 	}
 	fail := func(format string, args ...any) {
 		finish(store.Finish{Status: store.TaskError, Error: fmt.Sprintf(format, args...)})
