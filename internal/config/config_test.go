@@ -106,3 +106,38 @@ func TestLicenseFile(t *testing.T) {
 		t.Errorf("the env key should win over the file, got %q", c.LicenseKey)
 	}
 }
+
+func TestSandbox(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Sandbox.Image != DefaultImage || c.Sandbox.Docker != "docker" || c.Sandbox.TaskTimeout != DefaultTaskTimeout ||
+		c.Sandbox.PIDs != DefaultPIDs || c.Sandbox.MaxConcurrency != 0 {
+		t.Errorf("sandbox defaults: %+v", c.Sandbox)
+	}
+	m := valid()
+	m["ZENITH_CONSOLE_SANDBOX_PASS_ENV"] = "AWS_REGION, ZENITH_MODEL"
+	m["ZENITH_CONSOLE_MAX_CONCURRENCY"] = "3"
+	m["ZENITH_CONSOLE_TASK_TIMEOUT"] = "30m"
+	if c, err = Load(env(m)); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Sandbox.PassEnv) != 2 || c.Sandbox.MaxConcurrency != 3 || c.Sandbox.TaskTimeout != 30*time.Minute {
+		t.Errorf("sandbox overrides: %+v", c.Sandbox)
+	}
+	for _, bad := range []map[string]string{
+		{"ZENITH_CONSOLE_SANDBOX_PASS_ENV": "ZENITH_CONSOLE_SECRET"},
+		{"ZENITH_CONSOLE_SANDBOX_PASS_ENV": "A-B"},
+		{"ZENITH_CONSOLE_MAX_CONCURRENCY": "-1"},
+		{"ZENITH_CONSOLE_TASK_TIMEOUT": "10s"},
+	} {
+		m := valid()
+		for k, v := range bad {
+			m[k] = v
+		}
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%v should be refused", bad)
+		}
+	}
+}

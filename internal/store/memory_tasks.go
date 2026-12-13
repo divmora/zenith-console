@@ -1,0 +1,331 @@
+package store
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// memTask is a task with the columns the API doesn't return.
+type memTask struct {
+	Task
+	diff   *string
+	bundle []byte
+}
+
+func (m *Memory) initTasks() {
+	if m.hosts == nil {
+		m.hosts, m.repos, m.tasks, m.events = map[string]Host{}, map[string]Repo{}, map[string]*memTask{}, map[string][]TaskEvent{}
+	}
+}
+
+func (m *Memory) CreateHost(_ context.Context, h Host) (Host, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	h.ID, h.CreatedAt = uuid.NewString(), m.now().UTC()
+	m.hosts[h.ID] = h
+	return h, nil
+}
+
+func (m *Memory) GetHost(_ context.Context, id string) (Host, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	h, ok := m.hosts[id]
+	if !ok {
+		return Host{}, ErrNotFound
+	}
+	return h, nil
+}
+
+func (m *Memory) ListHosts(context.Context) ([]Host, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	out := make([]Host, 0, len(m.hosts))
+	for _, h := range m.hosts {
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt.Before(out[j].CreatedAt) || out[i].CreatedAt.Equal(out[j].CreatedAt) && out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func (m *Memory) DeleteHost(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	if _, ok := m.hosts[id]; !ok {
+		return ErrNotFound
+	}
+	for _, r := range m.repos {
+		if r.HostID == id {
+			return ErrInUse
+		}
+	}
+	delete(m.hosts, id)
+	return nil
+}
+
+func (m *Memory) CreateRepo(_ context.Context, r Repo) (Repo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	if _, ok := m.hosts[r.HostID]; !ok {
+		return Repo{}, ErrNotFound
+	}
+	for _, x := range m.repos {
+		if x.HostID == r.HostID && x.Path == r.Path {
+			return Repo{}, ErrInUse
+		}
+	}
+	r.ID, r.CreatedAt = uuid.NewString(), m.now().UTC()
+	m.repos[r.ID] = r
+	return r, nil
+}
+
+func (m *Memory) GetRepo(_ context.Context, id string) (Repo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	r, ok := m.repos[id]
+	if !ok {
+		return Repo{}, ErrNotFound
+	}
+	return r, nil
+}
+
+func (m *Memory) ListRepos(context.Context) ([]Repo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	out := make([]Repo, 0, len(m.repos))
+	for _, r := range m.repos {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Path < out[j].Path || out[i].Path == out[j].Path && out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func (m *Memory) DeleteRepo(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	if _, ok := m.repos[id]; !ok {
+		return ErrNotFound
+	}
+	delete(m.repos, id)
+	for _, t := range m.tasks {
+		if t.RepoID == id {
+			t.RepoID = ""
+		}
+	}
+	return nil
+}
+
+func (m *Memory) CreateTask(_ context.Context, t Task) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t.ID, t.CreatedAt, t.Status = uuid.NewString(), m.now().UTC(), TaskQueued
+	m.tasks[t.ID] = &memTask{Task: t}
+	return t, nil
+}
+
+func (m *Memory) view(t *memTask) Task {
+	v := t.Task
+	v.HasDiff, v.HasBundle = t.diff != nil, t.bundle != nil
+	v.Result = slices.Clone(t.Result)
+	return v
+}
+
+func (m *Memory) GetTask(_ context.Context, id string) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok {
+		return Task{}, ErrNotFound
+	}
+	return m.view(t), nil
+}
+
+func (m *Memory) sorted() []*memTask {
+	out := make([]*memTask, 0, len(m.tasks))
+	for _, t := range m.tasks {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return a.CreatedAt.Before(b.CreatedAt) || a.CreatedAt.Equal(b.CreatedAt) && a.ID < b.ID
+	})
+	return out
+}
+
+func (m *Memory) ListTasks(_ context.Context, limit, offset int) ([]Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	all := m.sorted()
+	slices.Reverse(all)
+	out := []Task{}
+	for i := max(offset, 0); i < len(all) && len(out) < limit; i++ {
+		out = append(out, m.view(all[i]))
+	}
+	return out, nil
+}
+
+func (m *Memory) ClaimTask(_ context.Context, runner, image string, limit int) (*Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	running := 0
+	for _, t := range m.tasks {
+		if t.Status == TaskRunning {
+			running++
+		}
+	}
+	if limit > 0 && running >= limit {
+		return nil, nil
+	}
+	for _, t := range m.sorted() {
+		if t.Status == TaskQueued {
+			now := m.now().UTC()
+			t.Status, t.Runner, t.Image, t.StartedAt, t.HeartbeatAt = TaskRunning, runner, image, &now, &now
+			v := m.view(t)
+			return &v, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *Memory) Heartbeat(_ context.Context, id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok {
+		return false, ErrNotFound
+	}
+	now := m.now().UTC()
+	t.HeartbeatAt = &now
+	return t.CancelRequested, nil
+}
+
+func (m *Memory) RequestCancel(_ context.Context, id, by string) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok {
+		return Task{}, ErrNotFound
+	}
+	switch t.Status {
+	case TaskQueued:
+		now := m.now().UTC()
+		t.Status, t.FinishedAt, t.CancelledBy = TaskCancelled, &now, by
+	case TaskRunning:
+		t.CancelRequested, t.CancelledBy = true, by
+	}
+	return m.view(t), nil
+}
+
+func (m *Memory) FinishTask(_ context.Context, id string, f Finish) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	now := m.now().UTC()
+	t.Status, t.ExitCode, t.Error, t.Result, t.FinishedAt = f.Status, f.ExitCode, f.Error, slices.Clone(f.Result), &now
+	t.Branch, t.CommitSHA, t.DiffTruncated = f.Branch, f.CommitSHA, f.DiffTruncated
+	if f.Diff != "" {
+		d := f.Diff
+		t.diff = &d
+	}
+	if len(f.Bundle) > 0 {
+		t.bundle = slices.Clone(f.Bundle)
+	}
+	return nil
+}
+
+func (m *Memory) FailStaleTasks(_ context.Context, before time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	n := 0
+	now := m.now().UTC()
+	for _, t := range m.tasks {
+		if t.Status == TaskRunning && t.HeartbeatAt != nil && t.HeartbeatAt.Before(before) {
+			t.Status, t.Error, t.FinishedAt = TaskError, "the console running this task stopped", &now
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *Memory) DeleteTasksBefore(_ context.Context, before time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	n := 0
+	for id, t := range m.tasks {
+		if Finished(t.Status) && t.CreatedAt.Before(before) {
+			delete(m.tasks, id)
+			delete(m.events, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *Memory) TaskDiff(_ context.Context, id string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok || t.diff == nil {
+		return "", ErrNotFound
+	}
+	return *t.diff, nil
+}
+
+func (m *Memory) AddEvent(_ context.Context, taskID string, e TaskEvent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	if _, ok := m.tasks[taskID]; !ok {
+		return ErrNotFound
+	}
+	for _, x := range m.events[taskID] {
+		if x.Seq == e.Seq {
+			return nil
+		}
+	}
+	e.Data = slices.Clone(e.Data)
+	m.events[taskID] = append(m.events[taskID], e)
+	sort.Slice(m.events[taskID], func(i, j int) bool { return m.events[taskID][i].Seq < m.events[taskID][j].Seq })
+	return nil
+}
+
+func (m *Memory) ListEvents(_ context.Context, taskID string, after, limit int) ([]TaskEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	out := []TaskEvent{}
+	for _, e := range m.events[taskID] {
+		if e.Seq > after && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}

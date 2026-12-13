@@ -19,6 +19,7 @@ import (
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/ee/license"
 	"github.com/divmora/zenith-console/internal/store"
+	"github.com/divmora/zenith-console/internal/tasks"
 	"github.com/divmora/zenith-console/internal/version"
 )
 
@@ -34,6 +35,11 @@ type Server struct {
 	// LicenseFromEnv: the key comes from the environment, so it can't be
 	// changed from the UI.
 	LicenseFromEnv bool
+	// Tasks is the task runner (woken when a task is created; its hub
+	// wakes event streams). Nil in tests that don't run tasks.
+	Tasks *tasks.Runner
+	// Getenv reads the console's environment (to check host tokens).
+	Getenv func(string) string
 }
 
 // Handler returns the HTTP handler for all routes.
@@ -51,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/license", s.Auth.Require(auth.RoleMember, s.licenseStatus))
 	mux.HandleFunc("PUT /api/v1/license", s.Auth.Require(auth.RoleAdmin, s.putLicense))
 	mux.HandleFunc("GET /api/v1/audit", s.Auth.Require(auth.RoleAdmin, s.audit))
+	s.registerTasks(mux)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such API"})
 	})
