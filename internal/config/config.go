@@ -1,0 +1,191 @@
+// Package config loads the console configuration from ZENITH_CONSOLE_*
+// environment variables.
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+// Prefix starts every environment variable the console reads.
+const Prefix = "ZENITH_CONSOLE_"
+
+// Config is the runtime configuration of the console.
+type Config struct {
+	// Addr is the listen address, e.g. ":8080".
+	Addr string
+	// PublicURL is the externally reachable base URL (scheme and host, no
+	// path). The OIDC redirect URL and the CSRF origin check derive from it.
+	PublicURL string
+	// DatabaseURL is a PostgreSQL connection string.
+	DatabaseURL string
+	// Secret signs the short-lived sign-in cookie. Generated at startup when
+	// unset, which only breaks sign-ins in progress during a restart.
+	Secret []byte
+	// SecretGenerated reports that Secret was generated, not configured.
+	SecretGenerated bool
+	// LicenseKey is a Divmora licence key (DIV1 token). Empty runs the free
+	// core, or the key stored from the UI.
+	LicenseKey string
+	// SessionTTL is how long a sign-in lasts.
+	SessionTTL time.Duration
+	// OIDC configures sign-in.
+	OIDC OIDC
+}
+
+// OIDC configures single sign-on. Without a licence, admin_emails become
+// admins and member_emails members; nobody else signs in. Domain and group
+// rules and the approver role need the sso_rules feature.
+type OIDC struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	Scopes       []string
+	// GroupsClaim is the ID token claim that lists the user's groups.
+	GroupsClaim string
+	// RequireEmailVerified: email and domain rules match only addresses the
+	// provider marks email_verified (default true). Turn off only for
+	// providers that send no such claim and verify every address.
+	RequireEmailVerified bool
+
+	AdminEmails    []string
+	MemberEmails   []string
+	ApproverEmails []string // sso_rules
+	AdminGroups    []string // sso_rules
+	ApproverGroups []string // sso_rules
+	MemberGroups   []string // sso_rules
+	MemberDomains  []string // sso_rules
+}
+
+// Defaults for optional settings.
+const (
+	DefaultAddr        = ":8080"
+	DefaultSessionTTL  = 12 * time.Hour
+	DefaultGroupsClaim = "groups"
+)
+
+// DefaultScopes are requested when OIDC_SCOPES is unset.
+var DefaultScopes = []string{"openid", "email", "profile"}
+
+// FromEnv reads the configuration from the process environment.
+func FromEnv() (*Config, error) { return Load(os.Getenv) }
+
+// Load reads the configuration through getenv, so tests can supply values.
+func Load(getenv func(string) string) (*Config, error) {
+	get := func(name string) string { return strings.TrimSpace(getenv(Prefix + name)) }
+	c := &Config{
+		Addr:        firstNonEmpty(get("ADDR"), DefaultAddr),
+		PublicURL:   strings.TrimRight(get("PUBLIC_URL"), "/"),
+		DatabaseURL: get("DATABASE_URL"),
+		LicenseKey:  get("LICENSE_KEY"),
+		SessionTTL:  DefaultSessionTTL,
+		OIDC: OIDC{
+			Issuer:               get("OIDC_ISSUER"),
+			ClientID:             get("OIDC_CLIENT_ID"),
+			ClientSecret:         get("OIDC_CLIENT_SECRET"),
+			Scopes:               list(get("OIDC_SCOPES")),
+			GroupsClaim:          firstNonEmpty(get("OIDC_GROUPS_CLAIM"), DefaultGroupsClaim),
+			RequireEmailVerified: true,
+			AdminEmails:          list(get("OIDC_ADMIN_EMAILS")),
+			MemberEmails:         list(get("OIDC_MEMBER_EMAILS")),
+			ApproverEmails:       list(get("OIDC_APPROVER_EMAILS")),
+			AdminGroups:          list(get("OIDC_ADMIN_GROUPS")),
+			ApproverGroups:       list(get("OIDC_APPROVER_GROUPS")),
+			MemberGroups:         list(get("OIDC_MEMBER_GROUPS")),
+			MemberDomains:        list(get("OIDC_MEMBER_DOMAINS")),
+		},
+	}
+	if len(c.OIDC.Scopes) == 0 {
+		c.OIDC.Scopes = DefaultScopes
+	}
+
+	var errs []error
+	if c.DatabaseURL == "" {
+		errs = append(errs, errors.New(Prefix+"DATABASE_URL is required (a PostgreSQL connection string)"))
+	}
+	if c.PublicURL == "" {
+		errs = append(errs, errors.New(Prefix+"PUBLIC_URL is required (the URL people open the console at)"))
+	} else if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		errs = append(errs, fmt.Errorf("%sPUBLIC_URL must be http(s)://host[:port] with no path, got %q", Prefix, c.PublicURL))
+	}
+	if c.OIDC.Issuer == "" || c.OIDC.ClientID == "" {
+		errs = append(errs, errors.New(Prefix+"OIDC_ISSUER and "+Prefix+"OIDC_CLIENT_ID are required"))
+	}
+	o := c.OIDC
+	if len(o.AdminEmails)+len(o.MemberEmails)+len(o.ApproverEmails)+len(o.AdminGroups)+len(o.ApproverGroups)+len(o.MemberGroups)+len(o.MemberDomains) == 0 {
+		errs = append(errs, errors.New("set at least "+Prefix+"OIDC_ADMIN_EMAILS, or nobody can sign in"))
+	}
+	if v := get("OIDC_REQUIRE_EMAIL_VERIFIED"); v != "" {
+		switch strings.ToLower(v) {
+		case "true", "1", "yes":
+		case "false", "0", "no":
+			c.OIDC.RequireEmailVerified = false
+		default:
+			errs = append(errs, fmt.Errorf("%sOIDC_REQUIRE_EMAIL_VERIFIED: %q is not true or false", Prefix, v))
+		}
+	}
+	if v := get("SESSION_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			errs = append(errs, fmt.Errorf("%sSESSION_TTL: %q is not a duration of at least 1m", Prefix, v))
+		} else {
+			c.SessionTTL = d
+		}
+	}
+	if s := get("SECRET"); s != "" {
+		if len(s) < 32 {
+			errs = append(errs, errors.New(Prefix+"SECRET must be at least 32 characters"))
+		}
+		c.Secret = []byte(s)
+	} else {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			errs = append(errs, fmt.Errorf("generate secret: %w", err))
+		}
+		c.Secret = []byte(hex.EncodeToString(b))
+		c.SecretGenerated = true
+	}
+	if c.LicenseKey == "" {
+		if f := get("LICENSE_FILE"); f != "" {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%sLICENSE_FILE: %w", Prefix, err))
+			} else {
+				c.LicenseKey = strings.TrimSpace(string(b))
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return c, nil
+}
+
+// DatabaseURLFromEnv returns only the database URL, for `migrate`.
+func DatabaseURLFromEnv() (string, error) {
+	u := strings.TrimSpace(os.Getenv(Prefix + "DATABASE_URL"))
+	if u == "" {
+		return "", errors.New(Prefix + "DATABASE_URL is required")
+	}
+	return u, nil
+}
+
+// list splits a comma- or space-separated value.
+func list(v string) []string {
+	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

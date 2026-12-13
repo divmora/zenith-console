@@ -1,6 +1,6 @@
 # Zenith Console: design
 
-Status: agreed 2026-12-13, nothing built yet. Covers the **console repo only** (`divmora/zenith-console`, Elastic
+Status: agreed 2026-12-13; C0 (scaffold) built. Covers the **console repo only** (`divmora/zenith-console`, Elastic
 License 2.0). The agent is [`divmora/zenith`](https://github.com/divmora/zenith) (Apache 2.0); its design is in
 that repo's `docs/DESIGN.md`.
 
@@ -89,6 +89,7 @@ ID `zenith-console`. Zoho items are created at the first paid release.
 ```
 cmd/zenith-console/        main: serve, migrate, version
 internal/server/           HTTP: /api/v1, webhooks, SSE, embedded UI
+internal/config/           ZENITH_CONSOLE_* environment configuration
 internal/auth/             OIDC sessions and roles
 internal/hosts/            GitHub App and GitLab: repos, issues, tokens, webhooks
 internal/tasks/            task model, state machine, queue

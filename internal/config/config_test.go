@@ -1,0 +1,108 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func valid() map[string]string {
+	return map[string]string{
+		"ZENITH_CONSOLE_DATABASE_URL":      "postgres://zc@localhost/zc",
+		"ZENITH_CONSOLE_PUBLIC_URL":        "https://zenith.example.com/",
+		"ZENITH_CONSOLE_OIDC_ISSUER":       "https://idp.example.com",
+		"ZENITH_CONSOLE_OIDC_CLIENT_ID":    "zc",
+		"ZENITH_CONSOLE_OIDC_ADMIN_EMAILS": "a@example.com, b@example.com",
+	}
+}
+
+func TestDefaults(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Addr != DefaultAddr || c.PublicURL != "https://zenith.example.com" || c.SessionTTL != DefaultSessionTTL {
+		t.Errorf("defaults: %+v", c)
+	}
+	if !reflect.DeepEqual(c.OIDC.AdminEmails, []string{"a@example.com", "b@example.com"}) {
+		t.Errorf("AdminEmails = %q", c.OIDC.AdminEmails)
+	}
+	if !reflect.DeepEqual(c.OIDC.Scopes, DefaultScopes) || c.OIDC.GroupsClaim != "groups" || !c.OIDC.RequireEmailVerified {
+		t.Errorf("OIDC defaults: %+v", c.OIDC)
+	}
+	if !c.SecretGenerated || len(c.Secret) < 32 {
+		t.Error("a secret should be generated")
+	}
+}
+
+func TestOverrides(t *testing.T) {
+	m := valid()
+	m["ZENITH_CONSOLE_SESSION_TTL"] = "2h"
+	m["ZENITH_CONSOLE_SECRET"] = strings.Repeat("s", 32)
+	m["ZENITH_CONSOLE_OIDC_REQUIRE_EMAIL_VERIFIED"] = "false"
+	m["ZENITH_CONSOLE_OIDC_SCOPES"] = "openid email groups"
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SessionTTL != 2*time.Hour || c.SecretGenerated || c.OIDC.RequireEmailVerified || len(c.OIDC.Scopes) != 3 {
+		t.Errorf("overrides: %+v", c)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	tests := map[string]struct {
+		set  map[string]string
+		want string
+	}{
+		"no database":   {map[string]string{"ZENITH_CONSOLE_DATABASE_URL": ""}, "DATABASE_URL is required"},
+		"no public url": {map[string]string{"ZENITH_CONSOLE_PUBLIC_URL": ""}, "PUBLIC_URL is required"},
+		"url with path": {map[string]string{"ZENITH_CONSOLE_PUBLIC_URL": "https://x.example.com/console"}, "no path"},
+		"bad scheme":    {map[string]string{"ZENITH_CONSOLE_PUBLIC_URL": "ftp://x"}, "PUBLIC_URL must be"},
+		"no issuer":     {map[string]string{"ZENITH_CONSOLE_OIDC_ISSUER": ""}, "OIDC_ISSUER"},
+		"nobody":        {map[string]string{"ZENITH_CONSOLE_OIDC_ADMIN_EMAILS": ""}, "nobody can sign in"},
+		"short secret":  {map[string]string{"ZENITH_CONSOLE_SECRET": "short"}, "at least 32"},
+		"bad ttl":       {map[string]string{"ZENITH_CONSOLE_SESSION_TTL": "5s"}, "SESSION_TTL"},
+		"bad bool":      {map[string]string{"ZENITH_CONSOLE_OIDC_REQUIRE_EMAIL_VERIFIED": "maybe"}, "not true or false"},
+		"missing file":  {map[string]string{"ZENITH_CONSOLE_LICENSE_FILE": "/nonexistent/key"}, "LICENSE_FILE"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			m := valid()
+			for k, v := range tt.set {
+				m[k] = v
+			}
+			_, err := Load(env(m))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestLicenseFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(p, []byte("DIV1.abc.def\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := valid()
+	m["ZENITH_CONSOLE_LICENSE_FILE"] = p
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LicenseKey != "DIV1.abc.def" {
+		t.Errorf("LicenseKey = %q", c.LicenseKey)
+	}
+	m["ZENITH_CONSOLE_LICENSE_KEY"] = "DIV1.env"
+	if c, _ = Load(env(m)); c.LicenseKey != "DIV1.env" {
+		t.Errorf("the env key should win over the file, got %q", c.LicenseKey)
+	}
+}
