@@ -12,3 +12,8 @@ coverage.html
 .env.*
 *.pem
 *.key
+web/node_modules/
+# The web UI is built from web/ (make web) and embedded at build time;
+# only the placeholder that keeps go:embed compiling is committed.
+/internal/server/ui/*
+!/internal/server/ui/.keep

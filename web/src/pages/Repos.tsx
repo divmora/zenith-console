@@ -1,0 +1,229 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { CheckCircle2, Trash2, XCircle } from "lucide-react";
+import { del, get, post } from "@/api";
+import { useMe } from "@/App";
+import { Empty, ErrorNote, Field, PageHeader, Select } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { Host, Repo } from "@/types";
+
+export default function ReposPage() {
+  const me = useMe();
+  const admin = me.role === "admin";
+  const [hosts, setHosts] = useState<Host[]>([]);
+  const [repos, setRepos] = useState<Repo[]>([]);
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    Promise.all([get<Host[]>("/api/v1/hosts"), get<Repo[]>("/api/v1/repos")])
+      .then(([h, r]) => {
+        setHosts(h);
+        setRepos(r);
+      })
+      .catch((e) => setError(e.message));
+  }, []);
+  useEffect(load, [load]);
+
+  async function run(fn: () => Promise<unknown>) {
+    setError("");
+    try {
+      await fn();
+      load();
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    }
+  }
+
+  const hostName = (id: string) => hosts.find((h) => h.id === id)?.name ?? "removed host";
+  return (
+    <>
+      <PageHeader title="Repositories" description="The code hosts the console clones from, and the repositories tasks may run on." />
+      <ErrorNote error={error} />
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle className="text-base">Code hosts</CardTitle>
+          <CardDescription>
+            The token stays in the console's environment: a host names the variable that holds it. Read access is enough
+            for now.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {hosts.length === 0 ? (
+            <Empty>No code host yet.</Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Address</TableHead>
+                  <TableHead>Token</TableHead>
+                  {admin && <TableHead className="w-10" />}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {hosts.map((h) => (
+                  <TableRow key={h.id}>
+                    <TableCell>
+                      {h.name}
+                      {h.name !== (h.platform === "github" ? "GitHub" : "GitLab") && (
+                        <span className="ml-1 text-xs text-muted-foreground">{h.platform === "github" ? "GitHub" : "GitLab"}</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{h.base_url}</TableCell>
+                    <TableCell className="text-xs">
+                      <span className="inline-flex items-center gap-1">
+                        {h.token_set ? <CheckCircle2 className="size-3.5 text-success" /> : <XCircle className="size-3.5 text-destructive" />}
+                        <code>{h.token_env}</code>
+                        {!h.token_set && <span className="text-destructive">not set</span>}
+                      </span>
+                    </TableCell>
+                    {admin && (
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={"Remove " + h.name}
+                          onClick={() => confirm(`Remove ${h.name}?`) && run(() => del("/api/v1/hosts/" + h.id))}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          {admin && <AddHost onAdd={(body) => run(() => post("/api/v1/hosts", body))} />}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Allowed repositories</CardTitle>
+          <CardDescription>Tasks can run only on these.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {repos.length === 0 ? (
+            <Empty>No repository is allowed yet.</Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Repository</TableHead>
+                  <TableHead>Default branch</TableHead>
+                  <TableHead>Host</TableHead>
+                  {admin && <TableHead className="w-10" />}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {repos.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="font-mono text-xs">{r.path}</TableCell>
+                    <TableCell className="font-mono text-xs">{r.default_branch}</TableCell>
+                    <TableCell className="text-xs">{hostName(r.host_id)}</TableCell>
+                    {admin && (
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={"Remove " + r.path}
+                          onClick={() => confirm(`Stop allowing ${r.path}? Its past tasks are kept.`) && run(() => del("/api/v1/repos/" + r.id))}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          {admin && hosts.length > 0 && <AddRepo hosts={hosts} onAdd={(body) => run(() => post("/api/v1/repos", body))} />}
+          {!admin && (
+            <p className="text-xs text-muted-foreground">
+              Only admins can change these. <Link to="/tasks/new" className="text-primary hover:underline">Start a task</Link>
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </>
+  );
+}
+
+function AddHost({ onAdd }: { onAdd: (body: Record<string, string>) => Promise<boolean> }) {
+  const [platform, setPlatform] = useState("github");
+  const [name, setName] = useState("GitHub");
+  const [baseURL, setBaseURL] = useState("https://github.com");
+  const [tokenEnv, setTokenEnv] = useState("GITHUB_TOKEN");
+  function pick(p: string) {
+    setPlatform(p);
+    if (p === "github") {
+      setName("GitHub");
+      setBaseURL("https://github.com");
+      setTokenEnv("GITHUB_TOKEN");
+    } else {
+      setName("GitLab");
+      setBaseURL("https://gitlab.com");
+      setTokenEnv("GITLAB_TOKEN");
+    }
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    await onAdd({ platform, name: name.trim(), base_url: baseURL.trim(), token_env: tokenEnv.trim() });
+  }
+  return (
+    <form onSubmit={submit} className="grid gap-3 rounded-md border p-3 sm:grid-cols-[auto_1fr_1.4fr_1fr_auto] sm:items-end">
+      <Field label="Platform" htmlFor="h-platform">
+        <Select id="h-platform" value={platform} onChange={(e) => pick(e.target.value)}>
+          <option value="github">GitHub</option>
+          <option value="gitlab">GitLab</option>
+        </Select>
+      </Field>
+      <Field label="Name" htmlFor="h-name">
+        <Input id="h-name" value={name} onChange={(e) => setName(e.target.value)} required />
+      </Field>
+      <Field label="Address" htmlFor="h-url">
+        <Input id="h-url" value={baseURL} onChange={(e) => setBaseURL(e.target.value)} required />
+      </Field>
+      <Field label="Token variable" htmlFor="h-env">
+        <Input id="h-env" value={tokenEnv} onChange={(e) => setTokenEnv(e.target.value)} required className="font-mono" />
+      </Field>
+      <Button type="submit">Add host</Button>
+    </form>
+  );
+}
+
+function AddRepo({ hosts, onAdd }: { hosts: Host[]; onAdd: (body: Record<string, string>) => Promise<boolean> }) {
+  const [hostID, setHostID] = useState(hosts[0].id);
+  const [path, setPath] = useState("");
+  const [branch, setBranch] = useState("main");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (await onAdd({ host_id: hostID, path: path.trim(), default_branch: branch.trim() })) setPath("");
+  }
+  return (
+    <form onSubmit={submit} className="grid gap-3 rounded-md border p-3 sm:grid-cols-[1fr_2fr_1fr_auto] sm:items-end">
+      <Field label="Host" htmlFor="r-host">
+        <Select id="r-host" value={hostID} onChange={(e) => setHostID(e.target.value)}>
+          {hosts.map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Repository" htmlFor="r-path">
+        <Input id="r-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="owner/name" required className="font-mono" />
+      </Field>
+      <Field label="Default branch" htmlFor="r-branch">
+        <Input id="r-branch" value={branch} onChange={(e) => setBranch(e.target.value)} required className="font-mono" />
+      </Field>
+      <Button type="submit">Allow</Button>
+    </form>
+  );
+}

@@ -1,5 +1,17 @@
 # syntax=docker/dockerfile:1
 
+# The web UI (web/) is built here and embedded by the Go build below. pnpm is
+# the release web/package.json pins in packageManager (Node 25 and later no
+# longer ship Corepack); pnpm-workspace.yaml allows esbuild's install script
+# and nothing else.
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS web
+WORKDIR /src/web
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN npm install -g --no-audit --no-fund --allow-scripts=pnpm "$(node -p "require('./package.json').packageManager")" \
+ && pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm run build
+
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS builder
 ARG TARGETOS
 ARG TARGETARCH
@@ -8,6 +20,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+COPY --from=web /src/internal/server/ui ./internal/server/ui
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags "-s -w -X github.com/divmora/zenith-console/internal/version.Version=${VERSION}" \
     -o /out/zenith-console ./cmd/zenith-console

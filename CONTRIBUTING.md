@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Go 1.27+, Docker (for `make test-db`) and golangci-lint v2.
+Go 1.27+, Node.js 26 with pnpm (the release `web/package.json` pins), Docker (for `make test-db`) and golangci-lint v2.
 
 ## Workflow
 

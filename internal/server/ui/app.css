@@ -1,7 +1,0 @@
-:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-main { max-width: 40rem; margin: 4rem auto; padding: 0 1rem; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; }
-dt { font-weight: 600; }
-dd { margin: 0; }
-button { font: inherit; padding: .4rem 1rem; cursor: pointer; }
-.note { margin-top: 3rem; opacity: .7; font-size: .9rem; }
