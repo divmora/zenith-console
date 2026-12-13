@@ -372,8 +372,7 @@ func (s *Server) startFromIssue(w http.ResponseWriter, r *http.Request, h store.
 	}
 	_ = s.Store.Audit(ctx, tr.User, "task.create", t.ID, map[string]any{"repo": repo.Path, "issue": tr.IssueNumber, "via": "webhook"})
 	if s.Tasks != nil {
-		s.Tasks.Wake()
-		s.Tasks.NotifyIssue(t, "created")
+		s.Tasks.Wake() // the runner comments on the issue when it starts the task
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "task created", "task": t.ID})
 }

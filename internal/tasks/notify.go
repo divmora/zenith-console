@@ -14,42 +14,71 @@ import (
 )
 
 // NotifyIssue comments on the issue a task came from, in the background:
-// "created" when it is queued, "finished" when a run ends (a plan, a result
-// or a failure), "published" when its pull request opens. Tasks started in
-// the console have no issue and are skipped.
+// "created" when the runner starts it, "finished" when a run ends (a plan,
+// a result or a failure), "published" when its pull request opens. Tasks
+// started in the console have no issue and are skipped. A task's comments
+// are posted one at a time, in the order asked for.
 func (r *Runner) NotifyIssue(t store.Task, kind string) {
 	if t.Source != store.SourceIssue || t.IssueNumber == 0 {
 		return
 	}
 	r.init()
+	r.notifyMu.Lock()
+	defer r.notifyMu.Unlock()
+	if r.notifyQ == nil {
+		r.notifyQ = map[string][]string{}
+	}
+	busy := len(r.notifyQ[t.ID]) > 0
+	r.notifyQ[t.ID] = append(r.notifyQ[t.ID], kind)
+	if busy {
+		return // the task's worker posts it after the ones before
+	}
 	ctx := r.baseCtx()
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		// Read the task again: the caller's copy may predate the outcome.
-		if fresh, err := r.Store.GetTask(ctx, t.ID); err == nil {
-			t = fresh
-		}
-		body := r.issueComment(t, kind)
-		if body == "" {
-			return
-		}
-		g, err := r.target(ctx, t)
-		if err != nil {
-			r.Log.Warn("comment on issue", "task", t.ID, "error", err)
-			return
-		}
-		client := r.Hosts
-		if client == nil {
-			client = hosts.New()
-		}
-		issue := hosts.Issue{Host: g.host, RepoPath: t.RepoPath, ProjectID: t.ProjectID, Number: t.IssueNumber}
-		if err := client.Comment(ctx, g.token, issue, body); err != nil {
-			r.Log.Warn("comment on issue", "task", t.ID, "issue", t.IssueNumber, "error", redactToken(err.Error(), g))
+		for {
+			r.notifyMu.Lock()
+			q := r.notifyQ[t.ID]
+			if len(q) == 0 {
+				delete(r.notifyQ, t.ID)
+				r.notifyMu.Unlock()
+				return
+			}
+			next := q[0]
+			r.notifyMu.Unlock()
+			r.postComment(ctx, t, next)
+			r.notifyMu.Lock()
+			r.notifyQ[t.ID] = r.notifyQ[t.ID][1:]
+			r.notifyMu.Unlock()
 		}
 	}()
+}
+
+func (r *Runner) postComment(parent context.Context, t store.Task, kind string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), time.Minute)
+	defer cancel()
+	// Read the task again: the caller's copy may predate the outcome.
+	if fresh, err := r.Store.GetTask(ctx, t.ID); err == nil {
+		t = fresh
+	}
+	body := r.issueComment(t, kind)
+	if body == "" {
+		return
+	}
+	g, err := r.target(ctx, t)
+	if err != nil {
+		r.Log.Warn("comment on issue", "task", t.ID, "error", err)
+		return
+	}
+	client := r.Hosts
+	if client == nil {
+		client = hosts.New()
+	}
+	issue := hosts.Issue{Host: g.host, RepoPath: t.RepoPath, ProjectID: t.ProjectID, Number: t.IssueNumber}
+	if err := client.Comment(ctx, g.token, issue, body); err != nil {
+		r.Log.Warn("comment on issue", "task", t.ID, "issue", t.IssueNumber, "error", redactToken(err.Error(), g))
+	}
 }
 
 func (r *Runner) taskLink(t store.Task) string {

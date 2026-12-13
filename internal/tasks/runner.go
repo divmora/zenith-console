@@ -76,6 +76,9 @@ type Runner struct {
 
 	ctxMu sync.Mutex
 	ctx   context.Context // Run's context, for background work started elsewhere
+
+	notifyMu sync.Mutex
+	notifyQ  map[string][]string // issue comments waiting, per task
 }
 
 func (r *Runner) baseCtx() context.Context {
@@ -295,6 +298,9 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	}
 
 	log.Info("task started", "image", t.Image, "resume", t.ResumeAction)
+	if t.ResumeAction == "" {
+		r.NotifyIssue(t, "created")
+	}
 	sb, err := r.Exec.Prepare(ctx, target.job(t.ID, t))
 	if err != nil {
 		prepareFailed(err)
