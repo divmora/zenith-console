@@ -1,4 +1,7 @@
-# Local evaluation: the console + PostgreSQL. Put the ZENITH_CONSOLE_OIDC_*
+# Local evaluation: the console + PostgreSQL. The console starts task
+# sandboxes through the host's Docker daemon: the socket is mounted in, and
+# DOCKER_GID must be the socket's group (stat -c %g /var/run/docker.sock).
+# Access to that socket is root on the host; see SECURITY.md. Put the ZENITH_CONSOLE_OIDC_*
 # values for your identity provider and a 32+ character
 # ZENITH_CONSOLE_SECRET in a .env file next to this one (see
 # examples/console.env), then `docker compose up`.
@@ -25,6 +28,10 @@ services:
     ports:
       - "8080:8080"
     env_file: .env
+    group_add:
+      - "${DOCKER_GID:-999}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
     environment:
       ZENITH_CONSOLE_DATABASE_URL: postgres://zc:zc@postgres:5432/zc?sslmode=disable
       ZENITH_CONSOLE_PUBLIC_URL: ${ZENITH_CONSOLE_PUBLIC_URL:-http://localhost:8080}

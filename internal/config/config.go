@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,6 +39,33 @@ type Config struct {
 	SessionTTL time.Duration
 	// OIDC configures sign-in.
 	OIDC OIDC
+	// Sandbox configures where tasks run.
+	Sandbox Sandbox
+}
+
+// Sandbox configures the Docker executor that runs zenith for each task.
+type Sandbox struct {
+	// Docker is the docker CLI to call.
+	Docker string
+	// Image is the zenith image tasks run in.
+	Image string
+	// Network is the docker network sandboxes join ("" = docker's default).
+	Network string
+	// CPUs, Memory and PIDs limit each sandbox container.
+	CPUs   string
+	Memory string
+	PIDs   int
+	// TaskTimeout stops a task that runs longer.
+	TaskTimeout time.Duration
+	// MaxConcurrency caps tasks running at once on top of the licence
+	// limit (0 = the licence limit only).
+	MaxConcurrency int
+	// DefaultModel is the zenith model spec used when a task names none.
+	DefaultModel string
+	// PassEnv names environment variables copied into every sandbox
+	// (model provider credentials, ZENITH_MODEL). Until the model proxy
+	// (C4) this is how the agent reaches its model.
+	PassEnv []string
 }
 
 // OIDC configures single sign-on. Without a licence, admin_emails become
@@ -68,6 +97,11 @@ const (
 	DefaultAddr        = ":8080"
 	DefaultSessionTTL  = 12 * time.Hour
 	DefaultGroupsClaim = "groups"
+	DefaultImage       = "ghcr.io/divmora/zenith:0.1.1"
+	DefaultTaskTimeout = time.Hour
+	DefaultCPUs        = "2"
+	DefaultMemory      = "4g"
+	DefaultPIDs        = 1024
 )
 
 // DefaultScopes are requested when OIDC_SCOPES is unset.
@@ -85,6 +119,17 @@ func Load(getenv func(string) string) (*Config, error) {
 		DatabaseURL: get("DATABASE_URL"),
 		LicenseKey:  get("LICENSE_KEY"),
 		SessionTTL:  DefaultSessionTTL,
+		Sandbox: Sandbox{
+			Docker:       firstNonEmpty(get("DOCKER"), "docker"),
+			Image:        firstNonEmpty(get("ZENITH_IMAGE"), DefaultImage),
+			Network:      get("SANDBOX_NETWORK"),
+			CPUs:         firstNonEmpty(get("SANDBOX_CPUS"), DefaultCPUs),
+			Memory:       firstNonEmpty(get("SANDBOX_MEMORY"), DefaultMemory),
+			PIDs:         DefaultPIDs,
+			TaskTimeout:  DefaultTaskTimeout,
+			DefaultModel: get("DEFAULT_MODEL"),
+			PassEnv:      list(get("SANDBOX_PASS_ENV")),
+		},
 		OIDC: OIDC{
 			Issuer:               get("OIDC_ISSUER"),
 			ClientID:             get("OIDC_CLIENT_ID"),
@@ -128,6 +173,29 @@ func Load(getenv func(string) string) (*Config, error) {
 			c.OIDC.RequireEmailVerified = false
 		default:
 			errs = append(errs, fmt.Errorf("%sOIDC_REQUIRE_EMAIL_VERIFIED: %q is not true or false", Prefix, v))
+		}
+	}
+	if v := get("TASK_TIMEOUT"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			errs = append(errs, fmt.Errorf("%sTASK_TIMEOUT: %q is not a duration of at least 1m", Prefix, v))
+		} else {
+			c.Sandbox.TaskTimeout = d
+		}
+	}
+	for name, dst := range map[string]*int{"SANDBOX_PIDS": &c.Sandbox.PIDs, "MAX_CONCURRENCY": &c.Sandbox.MaxConcurrency} {
+		if v := get(name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				errs = append(errs, fmt.Errorf("%s%s: %q is not a whole number", Prefix, name, v))
+			} else {
+				*dst = n
+			}
+		}
+	}
+	for _, n := range c.Sandbox.PassEnv {
+		if !EnvName(n) {
+			errs = append(errs, fmt.Errorf("%sSANDBOX_PASS_ENV: %q is not an environment variable name the console may pass on", Prefix, n))
 		}
 	}
 	if v := get("SESSION_TTL"); v != "" {
@@ -175,6 +243,14 @@ func DatabaseURLFromEnv() (string, error) {
 	}
 	return u, nil
 }
+
+// envName is an environment variable name.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// EnvName reports whether n is a variable the console may read for a
+// code host token or pass to a sandbox: a valid name, and none of the
+// console's own settings.
+func EnvName(n string) bool { return envName.MatchString(n) && !strings.HasPrefix(n, Prefix) }
 
 // list splits a comma- or space-separated value.
 func list(v string) []string {

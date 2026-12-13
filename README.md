@@ -2,8 +2,8 @@
 
 Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmora's autonomous coding agent. Give it a task from the UI, the API or an issue; the console runs the Zenith agent in a sandbox, shows you its plan and its work live, and opens the pull request when you approve.
 
-> **Status: early development (C0).** Sign-in, roles, licence keys and the database are in place; running tasks
-> arrives in C1. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
+> **Status: early development (C1).** Sign-in, roles, licence keys, code hosts, the repository allowlist and
+> running tasks in Docker sandboxes work through the API; the web UI for them is next. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start (Docker Compose)
 
@@ -31,8 +31,30 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_SESSION_TTL` | | Default `12h`. |
 | `ZENITH_CONSOLE_LICENSE_KEY` / `_LICENSE_FILE` | | A Divmora licence key. Without one, an admin can paste a key in the UI. |
 | `ZENITH_CONSOLE_ADDR` | | Listen address, default `:8080`. |
+| `ZENITH_CONSOLE_ZENITH_IMAGE` | | The zenith image tasks run in, default `ghcr.io/divmora/zenith:0.1.1`. |
+| `ZENITH_CONSOLE_DEFAULT_MODEL` | | zenith model spec for tasks that name none, e.g. `bedrock:<model-id>`. |
+| `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Variables copied into every sandbox for the model (e.g. `AWS_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN` or `ANTHROPIC_API_KEY`). Until the model proxy (C4) the agent can read these. |
+| `ZENITH_CONSOLE_SANDBOX_NETWORK` | | Docker network for sandboxes (default bridge). |
+| `ZENITH_CONSOLE_SANDBOX_CPUS`, `_SANDBOX_MEMORY`, `_SANDBOX_PIDS` | | Per-sandbox limits, default `2`, `4g`, `1024`. |
+| `ZENITH_CONSOLE_TASK_TIMEOUT` | | Default `1h`. |
+| `ZENITH_CONSOLE_MAX_CONCURRENCY` | | Cap on tasks at once, on top of the licence (free core: 1). |
+| `ZENITH_CONSOLE_DOCKER` | | The docker CLI, default `docker`. |
 
 Health checks: `GET /healthz` (process) and `GET /readyz` (database).
+
+## Running tasks
+
+1. Put a code host token in the console's environment (for example `GITHUB_TOKEN`, read access to the repositories is
+   enough), restart, and add the host as an admin: `POST /api/v1/hosts` with `platform`, `name`, `base_url` and
+   `token_env` (the variable's name; the token itself is never stored).
+2. Allow repositories: `POST /api/v1/repos` with `host_id`, `path` and `default_branch`.
+3. Create a task: `POST /api/v1/tasks` with `repo_id` and `task` (and optionally `persona`, `model`, `base_branch`).
+   Follow it live with `GET /api/v1/tasks/{id}/events` (server-sent events); read the change with
+   `GET /api/v1/tasks/{id}/diff`.
+
+Each task gets its own Docker volume. A short-lived container clones the repository with the host token; zenith
+then runs in a separate container without it, with all capabilities dropped and CPU, memory and process limits. The
+diff and a git bundle of the commit are kept; the sandbox is removed. Opening the pull request comes in C2.
 
 ## How it fits with Zenith
 

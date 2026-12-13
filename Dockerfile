@@ -12,6 +12,10 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags "-s -w -X github.com/divmora/zenith-console/internal/version.Version=${VERSION}" \
     -o /out/zenith-console ./cmd/zenith-console
 
+# The docker CLI: the console starts each task's sandbox through the Docker
+# daemon whose socket is mounted in (see docker-compose.yml).
+FROM docker:29-cli AS dockercli
+
 FROM debian:bookworm-slim
 ARG VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="zenith-console" \
@@ -23,6 +27,7 @@ LABEL org.opencontainers.image.title="zenith-console" \
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home /home/app --create-home app
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=builder /out/zenith-console /usr/local/bin/zenith-console
 USER 10001
 WORKDIR /home/app

@@ -1,0 +1,461 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/divmora/zenith-console/internal/auth"
+	"github.com/divmora/zenith-console/internal/config"
+	"github.com/divmora/zenith-console/internal/ee/license"
+	"github.com/divmora/zenith-console/internal/store"
+)
+
+// Limits on what people may send.
+const (
+	maxTaskChars = 20000
+	maxBody      = 256 << 10
+)
+
+var (
+	repoPathRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$`)
+	branchRE   = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_./-]{0,199}$`)
+	personaRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
+	modelRE    = regexp.MustCompile(`^[a-z][a-z0-9-]*:[^\s]{1,200}$`)
+)
+
+func (s *Server) registerTasks(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/hosts", s.Auth.Require(auth.RoleMember, s.listHosts))
+	mux.HandleFunc("POST /api/v1/hosts", s.Auth.Require(auth.RoleAdmin, s.createHost))
+	mux.HandleFunc("DELETE /api/v1/hosts/{id}", s.Auth.Require(auth.RoleAdmin, s.deleteHost))
+	mux.HandleFunc("GET /api/v1/repos", s.Auth.Require(auth.RoleMember, s.listRepos))
+	mux.HandleFunc("POST /api/v1/repos", s.Auth.Require(auth.RoleAdmin, s.createRepo))
+	mux.HandleFunc("DELETE /api/v1/repos/{id}", s.Auth.Require(auth.RoleAdmin, s.deleteRepo))
+	mux.HandleFunc("GET /api/v1/tasks", s.Auth.Require(auth.RoleMember, s.listTasks))
+	mux.HandleFunc("POST /api/v1/tasks", s.Auth.Require(auth.RoleMember, s.createTask))
+	mux.HandleFunc("GET /api/v1/tasks/{id}", s.Auth.Require(auth.RoleMember, s.getTask))
+	mux.HandleFunc("GET /api/v1/tasks/{id}/diff", s.Auth.Require(auth.RoleMember, s.taskDiff))
+	mux.HandleFunc("GET /api/v1/tasks/{id}/events", s.Auth.Require(auth.RoleMember, s.taskEvents))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.Auth.Require(auth.RoleMember, s.cancelTask))
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		badRequest(w, "invalid JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func badRequest(w http.ResponseWriter, msg string) {
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
+}
+
+func notFound(w http.ResponseWriter, what string) {
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such " + what})
+}
+
+func (s *Server) getenv(k string) string {
+	if s.Getenv != nil {
+		return s.Getenv(k)
+	}
+	return ""
+}
+
+// ---- hosts ----
+
+func (s *Server) listHosts(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	hosts, err := s.Store.ListHosts(r.Context())
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	type view struct {
+		store.Host
+		TokenSet bool `json:"token_set"`
+	}
+	out := make([]view, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, view{h, s.getenv(h.TokenEnv) != ""})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createHost(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	var in struct {
+		Platform string `json:"platform"`
+		Name     string `json:"name"`
+		BaseURL  string `json:"base_url"`
+		TokenEnv string `json:"token_env"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Name, in.BaseURL = strings.TrimSpace(in.Name), strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	switch {
+	case in.Platform != store.PlatformGitHub && in.Platform != store.PlatformGitLab:
+		badRequest(w, "platform must be github or gitlab")
+		return
+	case in.Name == "" || len(in.Name) > 100:
+		badRequest(w, "name must be 1 to 100 characters")
+		return
+	case !config.EnvName(in.TokenEnv):
+		badRequest(w, "token_env must be the name of an environment variable (not one of the console's own ZENITH_CONSOLE_ settings)")
+		return
+	case s.getenv(in.TokenEnv) == "":
+		badRequest(w, in.TokenEnv+" is not set in the console's environment: set it to the code host token, restart, then add the host")
+		return
+	}
+	if u, err := url.Parse(in.BaseURL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		badRequest(w, "base_url must be the code host's https:// web address, e.g. https://github.com")
+		return
+	}
+	ctx := r.Context()
+	existing, err := s.Store.ListHosts(ctx)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if limit := s.License.Limits().Hosts; limit > 0 && len(existing) >= limit {
+		writeJSON(w, http.StatusPaymentRequired, map[string]string{"error": (&license.Error{Feature: license.Hosts}).Error(), "feature": string(license.Hosts)})
+		return
+	}
+	h, err := s.Store.CreateHost(ctx, store.Host{Platform: in.Platform, Name: in.Name, BaseURL: in.BaseURL, TokenEnv: in.TokenEnv, CreatedBy: sess.Email})
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	_ = s.Store.Audit(ctx, sess.Email, "host.create", h.ID, map[string]any{"name": h.Name, "platform": h.Platform, "base_url": h.BaseURL})
+	writeJSON(w, http.StatusCreated, h)
+}
+
+func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	id := r.PathValue("id")
+	switch err := s.Store.DeleteHost(r.Context(), id); {
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w, "host")
+	case errors.Is(err, store.ErrInUse):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "remove the host's repositories first"})
+	case err != nil:
+		s.serverError(w, err)
+	default:
+		_ = s.Store.Audit(r.Context(), sess.Email, "host.delete", id, nil)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// ---- repositories ----
+
+func (s *Server) listRepos(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	repos, err := s.Store.ListRepos(r.Context())
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, repos)
+}
+
+func (s *Server) createRepo(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	var in struct {
+		HostID        string `json:"host_id"`
+		Path          string `json:"path"`
+		DefaultBranch string `json:"default_branch"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Path = strings.Trim(strings.TrimSpace(in.Path), "/")
+	in.Path = strings.TrimSuffix(in.Path, ".git")
+	if in.DefaultBranch == "" {
+		in.DefaultBranch = "main"
+	}
+	switch {
+	case !repoPathRE.MatchString(in.Path) || strings.Contains(in.Path, ".."):
+		badRequest(w, "path must look like owner/name (or group/subgroup/name)")
+		return
+	case !validBranch(in.DefaultBranch):
+		badRequest(w, "default_branch is not a valid branch name")
+		return
+	}
+	ctx := r.Context()
+	repo, err := s.Store.CreateRepo(ctx, store.Repo{HostID: in.HostID, Path: in.Path, DefaultBranch: in.DefaultBranch, CreatedBy: sess.Email})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		badRequest(w, "no such host")
+		return
+	case errors.Is(err, store.ErrInUse):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "that repository is already allowed"})
+		return
+	case err != nil:
+		s.serverError(w, err)
+		return
+	}
+	_ = s.Store.Audit(ctx, sess.Email, "repo.create", repo.ID, map[string]any{"path": repo.Path, "host_id": repo.HostID})
+	writeJSON(w, http.StatusCreated, repo)
+}
+
+func (s *Server) deleteRepo(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	id := r.PathValue("id")
+	switch err := s.Store.DeleteRepo(r.Context(), id); {
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w, "repository")
+	case err != nil:
+		s.serverError(w, err)
+	default:
+		_ = s.Store.Audit(r.Context(), sess.Email, "repo.delete", id, nil)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func validBranch(b string) bool {
+	return branchRE.MatchString(b) && !strings.Contains(b, "..") && !strings.Contains(b, "//") &&
+		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".lock") && !strings.HasSuffix(b, ".")
+}
+
+// ---- tasks ----
+
+func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	limit, offset := 50, 0
+	q := r.URL.Query()
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 200 {
+			badRequest(w, "limit must be 1 to 200")
+			return
+		}
+		limit = n
+	}
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			badRequest(w, "offset must be 0 or more")
+			return
+		}
+		offset = n
+	}
+	list, err := s.Store.ListTasks(r.Context(), limit, offset)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	for i := range list {
+		list[i].Result = nil // the list stays small; GET /tasks/{id} has it
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	var in struct {
+		RepoID     string `json:"repo_id"`
+		BaseBranch string `json:"base_branch"`
+		Task       string `json:"task"`
+		Persona    string `json:"persona"`
+		Model      string `json:"model"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Task, in.BaseBranch, in.Model = strings.TrimSpace(in.Task), strings.TrimSpace(in.BaseBranch), strings.TrimSpace(in.Model)
+	switch {
+	case in.Task == "" && in.Persona == "":
+		badRequest(w, "describe the task, or pick a persona to run its default task")
+		return
+	case len(in.Task) > maxTaskChars:
+		badRequest(w, fmt.Sprintf("the task is longer than %d characters", maxTaskChars))
+		return
+	case in.Persona != "" && !personaRE.MatchString(in.Persona):
+		badRequest(w, "persona must be a persona name such as sentinel")
+		return
+	case in.Model != "" && !modelRE.MatchString(in.Model):
+		badRequest(w, "model must be a zenith model spec such as bedrock:<model-id>")
+		return
+	case in.BaseBranch != "" && !validBranch(in.BaseBranch):
+		badRequest(w, "base_branch is not a valid branch name")
+		return
+	}
+	ctx := r.Context()
+	repo, err := s.Store.GetRepo(ctx, in.RepoID)
+	if errors.Is(err, store.ErrNotFound) {
+		badRequest(w, "no such repository: an admin has to allow it first")
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if in.BaseBranch == "" {
+		in.BaseBranch = repo.DefaultBranch
+	}
+	t, err := s.Store.CreateTask(ctx, store.Task{RepoID: repo.ID, HostID: repo.HostID, RepoPath: repo.Path, BaseBranch: in.BaseBranch,
+		Prompt: in.Task, Persona: in.Persona, Model: in.Model, CreatedBy: sess.Email})
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	_ = s.Store.Audit(ctx, sess.Email, "task.create", t.ID, map[string]any{"repo": repo.Path, "base_branch": t.BaseBranch, "persona": t.Persona})
+	if s.Tasks != nil {
+		s.Tasks.Wake()
+	}
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (s *Server) getTask(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	t, err := s.Store.GetTask(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "task")
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) taskDiff(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	diff, err := s.Store.TaskDiff(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "diff")
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, diff)
+}
+
+func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	ctx := r.Context()
+	t, err := s.Store.GetTask(ctx, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "task")
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if t.CreatedBy != sess.Email && !auth.AtLeast(sess.Role, auth.RoleAdmin) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the task's author or an admin can cancel it"})
+		return
+	}
+	if store.Finished(t.Status) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the task already finished (" + t.Status + ")"})
+		return
+	}
+	t, err = s.Store.RequestCancel(ctx, t.ID, sess.Email)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	_ = s.Store.Audit(ctx, sess.Email, "task.cancel", t.ID, nil)
+	if s.Tasks != nil {
+		s.Tasks.Hub.Notify(t.ID)
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// taskEvents streams a task's zenith events as server-sent events: every
+// stored event after ?after (or Last-Event-ID), then new ones as they
+// arrive. "task" messages carry the task when its status changes; "end"
+// closes the stream once the task finished and every event was sent.
+func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+	ctx := r.Context()
+	id := r.PathValue("id")
+	t, err := s.Store.GetTask(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "task")
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	after := 0
+	for _, v := range []string{r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")} {
+		if n, err := strconv.Atoi(v); err == nil && n > after {
+			after = n
+		}
+	}
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		s.serverError(w, errors.New("streaming unsupported"))
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	send := func(event, id string, data []byte) {
+		if id != "" {
+			_, _ = fmt.Fprintf(w, "id: %s\n", id)
+		}
+		if event != "" {
+			_, _ = fmt.Fprintf(w, "event: %s\n", event)
+		}
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+	}
+	taskJSON := func(t store.Task) []byte {
+		t.Result = nil
+		b, _ := json.Marshal(t)
+		return b
+	}
+	send("task", "", taskJSON(t))
+	fl.Flush()
+	lastStatus := t.Status
+	ping := time.NewTicker(15 * time.Second)
+	defer ping.Stop()
+	for {
+		var wake <-chan struct{}
+		if s.Tasks != nil {
+			wake = s.Tasks.Hub.Wait(id)
+		}
+		events, err := s.Store.ListEvents(ctx, id, after, 500)
+		if err != nil {
+			return
+		}
+		for _, e := range events {
+			send("", strconv.Itoa(e.Seq), e.Data)
+			after = e.Seq
+		}
+		if t, err = s.Store.GetTask(ctx, id); err != nil {
+			return
+		}
+		if t.Status != lastStatus {
+			send("task", "", taskJSON(t))
+			lastStatus = t.Status
+		}
+		fl.Flush()
+		if len(events) == 500 {
+			continue
+		}
+		if store.Finished(t.Status) {
+			// The runner stores every event before it records the outcome,
+			// so nothing more will come.
+			send("end", "", []byte(`{"status":"`+t.Status+`"}`))
+			fl.Flush()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		case <-time.After(2 * time.Second):
+		case <-ping.C:
+			_, _ = io.WriteString(w, ": ping\n\n")
+		}
+	}
+}

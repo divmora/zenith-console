@@ -1,5 +1,5 @@
 // Package store keeps the console's state in PostgreSQL: sign-in sessions,
-// the audit log and settings. Tasks, repositories and hosts arrive in C1.
+// the audit log, settings, code hosts, repositories, tasks and their events.
 package store
 
 import (
@@ -48,6 +48,8 @@ const (
 
 // Store is the console's state.
 type Store interface {
+	TaskStore
+
 	CreateSession(ctx context.Context, hash []byte, s Session) error
 	// GetSession returns an unexpired session.
 	GetSession(ctx context.Context, hash []byte) (*Session, error)

@@ -17,6 +17,10 @@ type Memory struct {
 	sessions map[string]Session
 	audit    []AuditEntry
 	settings map[string]string
+	hosts    map[string]Host
+	repos    map[string]Repo
+	tasks    map[string]*memTask
+	events   map[string][]TaskEvent
 }
 
 // NewMemory returns an empty in-memory store.

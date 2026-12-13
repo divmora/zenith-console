@@ -16,8 +16,10 @@ import (
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/config"
 	"github.com/divmora/zenith-console/internal/ee/license"
+	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/server"
 	"github.com/divmora/zenith-console/internal/store"
+	"github.com/divmora/zenith-console/internal/tasks"
 	"github.com/divmora/zenith-console/internal/version"
 )
 
@@ -97,8 +99,19 @@ func serve(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != ""}
+	sb := cfg.Sandbox
+	runner := &tasks.Runner{
+		Store: db, Lic: lic, Log: log,
+		Exec: &executor.Docker{Binary: sb.Docker, Network: sb.Network, CPUs: sb.CPUs, Memory: sb.Memory, PIDs: sb.PIDs},
+		Cfg: tasks.Config{Image: sb.Image, DefaultModel: sb.DefaultModel, PassEnv: sb.PassEnv,
+			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency},
+	}
+	log.Info("sandbox", "executor", "docker", "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv)
+	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv}
 	go sweepSessions(ctx, db, log)
+	runnerDone := make(chan struct{})
+	go func() { runner.Run(ctx); close(runnerDone) }()
+	defer func() { <-runnerDone }()
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
