@@ -30,3 +30,8 @@ Security fixes go into the latest minor release. Upgrade to it to get them; olde
   repositories you allow.
 - **Plan checkpoints** hold the agent's conversation while a plan waits for review (tool outputs included), in the
   database. zenith redacts the secrets it recognises in results and events; treat the database as holding code.
+- **Webhooks** (`POST /webhooks/{host}`) need no sign-in: GitHub deliveries must carry a valid
+  `X-Hub-Signature-256`, GitLab ones the secret token. Deliveries are remembered for a week, so a replay starts
+  nothing. Only allowed repositories, and only people with write access (comments) start tasks.
+- **Issue text is untrusted input to the agent.** It runs in the same sandbox as any task, without the host token; the
+  console's comments back to the issue neutralise mentions and GitLab quick actions in the agent's text.

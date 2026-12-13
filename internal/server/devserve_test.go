@@ -46,8 +46,9 @@ func TestDevServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vars := map[string]string{"GITHUB_TOKEN": "x"}
-	h, _ := st.CreateHost(ctx, store.Host{Platform: store.PlatformGitHub, Name: "GitHub", BaseURL: "https://github.com", TokenEnv: "GITHUB_TOKEN", CreatedBy: "asha@example.com"})
+	vars := map[string]string{"GITHUB_TOKEN": "x", "GITHUB_WEBHOOK_SECRET": "dev-webhook-secret-123"}
+	h, _ := st.CreateHost(ctx, store.Host{Platform: store.PlatformGitHub, Name: "GitHub", BaseURL: "https://github.com", TokenEnv: "GITHUB_TOKEN",
+		WebhookSecretEnv: "GITHUB_WEBHOOK_SECRET", CreatedBy: "asha@example.com"})
 	api, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/payments-api", DefaultBranch: "main", CreatedBy: "asha@example.com"})
 	web, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/storefront", DefaultBranch: "develop", CreatedBy: "asha@example.com"})
 
@@ -63,7 +64,7 @@ func TestDevServe(t *testing.T) {
 	}}
 	runner := &tasks.Runner{Store: st, Exec: fake, Lic: lic, Log: log, Getenv: func(k string) string { return vars[k] },
 		Cfg: tasks.Config{Image: "ghcr.io/divmora/zenith:0.1.1", MaxConcurrency: 1, TaskTimeout: time.Hour, Poll: 200 * time.Millisecond}}
-	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }}
+	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }, PublicURL: "http://" + addr}
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go runner.Run(rctx)
@@ -88,7 +89,9 @@ func TestDevServe(t *testing.T) {
 	planTask := add(web, "ravi@example.com", "plan: Move the cart totals into a pure function and cover it with tests", "")
 	_ = planTask
 	add(api, "asha@example.com", "run: Review the webhook handlers for missing signature checks", "sentinel")
-	_, _ = st.CreateTask(ctx, store.Task{RepoID: web.ID, HostID: web.HostID, RepoPath: web.Path, BaseBranch: "develop", Prompt: "Write tests for the cart totals", CreatedBy: "ravi@example.com"})
+	_, _ = st.CreateTask(ctx, store.Task{RepoID: web.ID, HostID: web.HostID, RepoPath: web.Path, BaseBranch: "develop",
+		Prompt: "Resolve Issue #57: Coupon applied twice on reload\n\nSteps: apply SAVE10, reload the cart.", CreatedBy: "github:ravi-k",
+		Source: store.SourceIssue, IssueNumber: 57, IssueURL: "https://github.com/acme/storefront/issues/57"})
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {

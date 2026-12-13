@@ -20,6 +20,10 @@ export interface Host {
   api_url?: string;
   token_env: string;
   token_set: boolean;
+  webhook_secret_env?: string;
+  webhook_url?: string;
+  webhook_secret_set?: boolean;
+  trigger_label?: string;
   created_by: string;
   created_at: string;
 }
@@ -71,6 +75,9 @@ export interface Task {
   has_bundle: boolean;
   has_checkpoint: boolean;
   approve_plan?: boolean;
+  source?: "issue";
+  issue_number?: number;
+  issue_url?: string;
   resume_action?: "approve" | "feedback";
   resume_text?: string;
   resumed_by?: string;

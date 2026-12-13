@@ -2,8 +2,8 @@
 
 Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmora's autonomous coding agent. Give it a task from the UI, the API or an issue; the console runs the Zenith agent in a sandbox, shows you its plan and its work live, and opens the pull request when you approve.
 
-> **Status: early development (C2).** Sign in, add a code host and repositories, give the agent tasks, review its
-> plan first if you like, follow it live, read the diff and open the pull request, in the web UI or the API. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
+> **Status: early development (C3).** Sign in, add a code host and repositories, give the agent tasks from the console
+> or from issues, review its plan first if you like, follow it live, read the diff and open the pull request. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start (Docker Compose)
 
@@ -39,6 +39,7 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_TASK_TIMEOUT` | | Default `1h`. |
 | `ZENITH_CONSOLE_MAX_CONCURRENCY` | | Cap on tasks at once, on top of the licence (free core: 1). |
 | `ZENITH_CONSOLE_DOCKER` | | The docker CLI, default `docker`. |
+| `ZENITH_CONSOLE_TRIGGER_LABEL` | | Issue label that starts a task, default `zenith`. |
 
 Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 
@@ -60,6 +61,23 @@ Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 The same through the API: `POST /api/v1/hosts`, `/repos` and `/tasks` (`approve_plan: true` for a plan first), then
 `GET /api/v1/tasks/{id}/events` (server-sent events), `GET /api/v1/tasks/{id}/diff`,
 `POST /api/v1/tasks/{id}/approve` or `/feedback`, and `POST /api/v1/tasks/{id}/publish`.
+
+### From issues
+
+Give a host a webhook secret (the name of another environment variable holding 16+ random characters) and the
+Repositories page shows its webhook URL. Add it to the repository, organisation or group:
+- GitHub: content type `application/json`, the secret, events **Issues** and **Issue comments**.
+- GitLab: the secret as **Secret token**, triggers **Issues events** and **Comments**.
+
+Then:
+- add the `zenith` label to an issue (`ZENITH_CONSOLE_TRIGGER_LABEL` changes it): the issue is the task;
+- or comment `/zenith <what to do>`, `/zenith plan <what to do>` (plan review first) or `/zenith sentinel` (a persona).
+  Comments count only from people with write access (GitHub: owner, member or collaborator; GitLab: developer or
+  above); labels need triage/reporter access anyway. Pull requests and bots are ignored.
+
+The console comments on the issue when the task starts, when it finishes or proposes a plan, and when its pull request
+opens. Approving plans and opening the pull request happen in the console. Issue text is written by whoever can open
+issues: it becomes the agent's task, so only allow repositories whose issues you trust that far.
 
 Who decides: the task's author, or an approver or admin, approves plans and publishes. Approvers need a licence with
 `sso_rules`; without one, authors and admins do.

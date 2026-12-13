@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -432,4 +433,43 @@ func (m *Memory) ListEvents(_ context.Context, taskID string, after, limit int) 
 		}
 	}
 	return out, nil
+}
+
+func (m *Memory) FindRepo(_ context.Context, hostID, path string) (Repo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	for _, r := range m.repos {
+		if r.HostID == hostID && strings.EqualFold(r.Path, path) {
+			return r, nil
+		}
+	}
+	return Repo{}, ErrNotFound
+}
+
+func (m *Memory) NewDelivery(_ context.Context, hostID, deliveryID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.delivery == nil {
+		m.delivery = map[string]time.Time{}
+	}
+	k := hostID + "/" + deliveryID
+	if _, ok := m.delivery[k]; ok {
+		return false, nil
+	}
+	m.delivery[k] = m.now().UTC()
+	return true, nil
+}
+
+func (m *Memory) DeleteDeliveriesBefore(_ context.Context, before time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for k, at := range m.delivery {
+		if at.Before(before) {
+			delete(m.delivery, k)
+			n++
+		}
+	}
+	return n, nil
 }

@@ -23,19 +23,19 @@ func isFK(err error) bool {
 
 func (p *Postgres) CreateHost(ctx context.Context, h Host) (Host, error) {
 	h.ID, h.CreatedAt = uuid.NewString(), p.ts()
-	_, err := p.pool.Exec(ctx, `INSERT INTO hosts (id, platform, name, base_url, api_url, token_env, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		h.ID, h.Platform, h.Name, h.BaseURL, h.APIURL, h.TokenEnv, h.CreatedBy, h.CreatedAt)
+	_, err := p.pool.Exec(ctx, `INSERT INTO hosts (id, platform, name, base_url, api_url, token_env, webhook_secret_env, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		h.ID, h.Platform, h.Name, h.BaseURL, h.APIURL, h.TokenEnv, h.WebhookSecretEnv, h.CreatedBy, h.CreatedAt)
 	if err != nil {
 		return Host{}, fmt.Errorf("store: create host: %w", err)
 	}
 	return h, nil
 }
 
-const hostCols = `id::text, platform, name, base_url, api_url, token_env, created_by, created_at`
+const hostCols = `id::text, platform, name, base_url, api_url, token_env, webhook_secret_env, created_by, created_at`
 
 func scanHost(row pgx.Row) (Host, error) {
 	var h Host
-	err := row.Scan(&h.ID, &h.Platform, &h.Name, &h.BaseURL, &h.APIURL, &h.TokenEnv, &h.CreatedBy, &h.CreatedAt)
+	err := row.Scan(&h.ID, &h.Platform, &h.Name, &h.BaseURL, &h.APIURL, &h.TokenEnv, &h.WebhookSecretEnv, &h.CreatedBy, &h.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Host{}, ErrNotFound
 	}
@@ -152,9 +152,11 @@ func (p *Postgres) DeleteRepo(ctx context.Context, id string) error {
 
 func (p *Postgres) CreateTask(ctx context.Context, t Task) (Task, error) {
 	t.ID, t.CreatedAt, t.Status = uuid.NewString(), p.ts(), TaskQueued
-	_, err := p.pool.Exec(ctx, `INSERT INTO tasks (id, repo_id, host_id, repo_path, base_branch, prompt, persona, model, status, created_by, created_at, approve_plan)
-		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		t.ID, t.RepoID, t.HostID, t.RepoPath, t.BaseBranch, t.Prompt, t.Persona, t.Model, t.Status, t.CreatedBy, t.CreatedAt, t.ApprovePlan)
+	_, err := p.pool.Exec(ctx, `INSERT INTO tasks (id, repo_id, host_id, repo_path, base_branch, prompt, persona, model, status, created_by, created_at, approve_plan,
+		source, issue_number, issue_url, project_id)
+		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		t.ID, t.RepoID, t.HostID, t.RepoPath, t.BaseBranch, t.Prompt, t.Persona, t.Model, t.Status, t.CreatedBy, t.CreatedAt, t.ApprovePlan,
+		t.Source, t.IssueNumber, t.IssueURL, t.ProjectID)
 	if err != nil {
 		return Task{}, fmt.Errorf("store: create task: %w", err)
 	}
@@ -165,7 +167,8 @@ const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text,
 	status, exit_code, error, created_by, created_at, started_at, finished_at, heartbeat_at, runner, cancel_requested, cancelled_by,
 	image, result::text, branch, commit_sha, diff_truncated, diff IS NOT NULL, bundle IS NOT NULL,
 	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
-	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at`
+	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at,
+	source, issue_number, issue_url, project_id`
 
 func scanTask(row pgx.Row) (Task, error) {
 	var t Task
@@ -174,7 +177,8 @@ func scanTask(row pgx.Row) (Task, error) {
 		&t.Status, &t.ExitCode, &t.Error, &t.CreatedBy, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.HeartbeatAt, &t.Runner,
 		&t.CancelRequested, &t.CancelledBy, &t.Image, &result, &t.Branch, &t.CommitSHA, &t.DiffTruncated, &t.HasDiff, &t.HasBundle,
 		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
-		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt)
+		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt,
+		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -442,4 +446,28 @@ func (p *Postgres) LastEventSeq(ctx context.Context, taskID string) (int, error)
 	var n int
 	err := p.pool.QueryRow(ctx, `SELECT COALESCE(max(seq), 0) FROM task_events WHERE task_id = $1`, taskID).Scan(&n)
 	return n, err
+}
+
+func (p *Postgres) FindRepo(ctx context.Context, hostID, path string) (Repo, error) {
+	if uuid.Validate(hostID) != nil {
+		return Repo{}, ErrNotFound
+	}
+	return scanRepo(p.pool.QueryRow(ctx, `SELECT `+repoCols+` FROM repos WHERE host_id = $1 AND lower(path) = lower($2) LIMIT 1`, hostID, path))
+}
+
+func (p *Postgres) NewDelivery(ctx context.Context, hostID, deliveryID string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `INSERT INTO webhook_deliveries (host_id, delivery_id, received_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+		hostID, deliveryID, p.ts())
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (p *Postgres) DeleteDeliveriesBefore(ctx context.Context, before time.Time) (int, error) {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM webhook_deliveries WHERE received_at < $1`, before.UTC())
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }

@@ -87,6 +87,7 @@ export default function ReposPage() {
                           variant="ghost"
                           size="icon-sm"
                           aria-label={"Remove " + h.name}
+                          title={"Remove " + h.name}
                           onClick={() => confirm(`Remove ${h.name}?`) && run(() => del("/api/v1/hosts/" + h.id))}
                         >
                           <Trash2 />
@@ -98,6 +99,7 @@ export default function ReposPage() {
               </TableBody>
             </Table>
           )}
+          {hosts.some((h) => h.webhook_url) && <WebhookHelp hosts={hosts} />}
           {admin && <AddHost onAdd={(body) => run(() => post("/api/v1/hosts", body))} />}
         </CardContent>
       </Card>
@@ -155,27 +157,68 @@ export default function ReposPage() {
   );
 }
 
+function WebhookHelp({ hosts }: { hosts: Host[] }) {
+  return (
+    <div className="space-y-3 rounded-md border bg-muted/40 p-3 text-sm">
+      <p className="font-medium">Start tasks from issues</p>
+      <p className="text-muted-foreground">
+        Add the webhook below to each repository (or organisation / group), with the secret from the named variable. Then add
+        the <code>{hosts[0].trigger_label ?? "zenith"}</code> label to an issue, or comment <code>/zenith what to do</code>{" "}
+        (<code>/zenith plan …</code> to review a plan first, <code>/zenith sentinel</code> for a persona). Only people with
+        write access can start a task. The console comments on the issue as the task goes.
+      </p>
+      {hosts
+        .filter((h) => h.webhook_url)
+        .map((h) => (
+          <div key={h.id} className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{h.name}</span>
+              {h.webhook_secret_set ? (
+                <span className="inline-flex items-center gap-1 text-xs text-success">
+                  <CheckCircle2 className="size-3.5" /> <code>{h.webhook_secret_env}</code> set
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-xs text-destructive">
+                  <XCircle className="size-3.5" /> <code>{h.webhook_secret_env}</code> not set
+                </span>
+              )}
+            </div>
+            <Input readOnly value={h.webhook_url} className="font-mono text-xs" onFocus={(e) => e.target.select()} />
+            <p className="text-xs text-muted-foreground">
+              {h.platform === "github"
+                ? "GitHub: content type application/json; events: Issues and Issue comments."
+                : "GitLab: trigger on Issues events and Comments; put the secret in Secret token."}
+            </p>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 function AddHost({ onAdd }: { onAdd: (body: Record<string, string>) => Promise<boolean> }) {
   const [platform, setPlatform] = useState("github");
   const [name, setName] = useState("GitHub");
   const [baseURL, setBaseURL] = useState("https://github.com");
   const [tokenEnv, setTokenEnv] = useState("GITHUB_TOKEN");
   const [apiURL, setAPIURL] = useState("");
+  const [hookEnv, setHookEnv] = useState("GITHUB_WEBHOOK_SECRET");
   function pick(p: string) {
     setPlatform(p);
     if (p === "github") {
       setName("GitHub");
       setBaseURL("https://github.com");
       setTokenEnv("GITHUB_TOKEN");
+      setHookEnv("GITHUB_WEBHOOK_SECRET");
     } else {
       setName("GitLab");
       setBaseURL("https://gitlab.com");
       setTokenEnv("GITLAB_TOKEN");
+      setHookEnv("GITLAB_WEBHOOK_SECRET");
     }
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    await onAdd({ platform, name: name.trim(), base_url: baseURL.trim(), api_url: apiURL.trim(), token_env: tokenEnv.trim() });
+    await onAdd({ platform, name: name.trim(), base_url: baseURL.trim(), api_url: apiURL.trim(), token_env: tokenEnv.trim(), webhook_secret_env: hookEnv.trim() });
   }
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-md border p-3 sm:grid-cols-[auto_1fr_1.4fr_1fr_auto] sm:items-end">
@@ -195,7 +238,12 @@ function AddHost({ onAdd }: { onAdd: (body: Record<string, string>) => Promise<b
         <Input id="h-env" value={tokenEnv} onChange={(e) => setTokenEnv(e.target.value)} required className="font-mono" />
       </Field>
       <Button type="submit">Add host</Button>
-      <div className="sm:col-span-5">
+      <div className="sm:col-span-2">
+        <Field label="Webhook secret variable (optional)" htmlFor="h-hook" hint="Starts tasks from issues. Leave empty for no webhook.">
+          <Input id="h-hook" value={hookEnv} onChange={(e) => setHookEnv(e.target.value)} className="font-mono" />
+        </Field>
+      </div>
+      <div className="sm:col-span-3">
         <Field
           label="API address (optional)"
           htmlFor="h-api"

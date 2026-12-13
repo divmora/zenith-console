@@ -41,6 +41,8 @@ type Config struct {
 	OIDC OIDC
 	// Sandbox configures where tasks run.
 	Sandbox Sandbox
+	// TriggerLabel starts a task when added to an issue.
+	TriggerLabel string
 }
 
 // Sandbox configures the Docker executor that runs zenith for each task.
@@ -114,11 +116,12 @@ func FromEnv() (*Config, error) { return Load(os.Getenv) }
 func Load(getenv func(string) string) (*Config, error) {
 	get := func(name string) string { return strings.TrimSpace(getenv(Prefix + name)) }
 	c := &Config{
-		Addr:        firstNonEmpty(get("ADDR"), DefaultAddr),
-		PublicURL:   strings.TrimRight(get("PUBLIC_URL"), "/"),
-		DatabaseURL: get("DATABASE_URL"),
-		LicenseKey:  get("LICENSE_KEY"),
-		SessionTTL:  DefaultSessionTTL,
+		Addr:         firstNonEmpty(get("ADDR"), DefaultAddr),
+		PublicURL:    strings.TrimRight(get("PUBLIC_URL"), "/"),
+		DatabaseURL:  get("DATABASE_URL"),
+		LicenseKey:   get("LICENSE_KEY"),
+		SessionTTL:   DefaultSessionTTL,
+		TriggerLabel: firstNonEmpty(get("TRIGGER_LABEL"), "zenith"),
 		Sandbox: Sandbox{
 			Docker:       firstNonEmpty(get("DOCKER"), "docker"),
 			Image:        firstNonEmpty(get("ZENITH_IMAGE"), DefaultImage),

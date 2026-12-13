@@ -85,22 +85,31 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request, _ *store.Sess
 	}
 	type view struct {
 		store.Host
-		TokenSet bool `json:"token_set"`
+		TokenSet         bool   `json:"token_set"`
+		WebhookURL       string `json:"webhook_url,omitempty"`
+		WebhookSecretSet bool   `json:"webhook_secret_set"`
+		TriggerLabel     string `json:"trigger_label"`
 	}
 	out := make([]view, 0, len(hosts))
 	for _, h := range hosts {
-		out = append(out, view{h, s.getenv(h.TokenEnv) != ""})
+		v := view{Host: h, TokenSet: s.getenv(h.TokenEnv) != "", TriggerLabel: s.triggerLabel()}
+		if h.WebhookSecretEnv != "" {
+			v.WebhookURL = strings.TrimRight(s.PublicURL, "/") + "/webhooks/" + h.ID
+			v.WebhookSecretSet = s.getenv(h.WebhookSecretEnv) != ""
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) createHost(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	var in struct {
-		Platform string `json:"platform"`
-		Name     string `json:"name"`
-		BaseURL  string `json:"base_url"`
-		APIURL   string `json:"api_url"`
-		TokenEnv string `json:"token_env"`
+		Platform         string `json:"platform"`
+		Name             string `json:"name"`
+		BaseURL          string `json:"base_url"`
+		APIURL           string `json:"api_url"`
+		TokenEnv         string `json:"token_env"`
+		WebhookSecretEnv string `json:"webhook_secret_env"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -124,6 +133,12 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request, sess *store.
 	case s.getenv(in.TokenEnv) == "":
 		badRequest(w, in.TokenEnv+" is not set in the console's environment: set it to the code host token, restart, then add the host")
 		return
+	case in.WebhookSecretEnv != "" && (!config.EnvName(in.WebhookSecretEnv) || in.WebhookSecretEnv == in.TokenEnv):
+		badRequest(w, "webhook_secret_env must name another environment variable (not the token's, not a ZENITH_CONSOLE_ setting)")
+		return
+	case in.WebhookSecretEnv != "" && len(s.getenv(in.WebhookSecretEnv)) < 16:
+		badRequest(w, in.WebhookSecretEnv+" must be set in the console's environment to a random secret of 16 or more characters")
+		return
 	}
 	if u, err := url.Parse(in.BaseURL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		badRequest(w, "base_url must be the code host's https:// web address, e.g. https://github.com")
@@ -139,7 +154,7 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request, sess *store.
 		writeJSON(w, http.StatusPaymentRequired, map[string]string{"error": (&license.Error{Feature: license.Hosts}).Error(), "feature": string(license.Hosts)})
 		return
 	}
-	h, err := s.Store.CreateHost(ctx, store.Host{Platform: in.Platform, Name: in.Name, BaseURL: in.BaseURL, APIURL: in.APIURL, TokenEnv: in.TokenEnv, CreatedBy: sess.Email})
+	h, err := s.Store.CreateHost(ctx, store.Host{Platform: in.Platform, Name: in.Name, BaseURL: in.BaseURL, APIURL: in.APIURL, TokenEnv: in.TokenEnv, WebhookSecretEnv: in.WebhookSecretEnv, CreatedBy: sess.Email})
 	if err != nil {
 		s.serverError(w, err)
 		return

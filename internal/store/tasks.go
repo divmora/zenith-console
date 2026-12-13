@@ -19,14 +19,17 @@ const (
 // Host is a code host connection. The token is never stored: TokenEnv
 // names the console's environment variable that holds it.
 type Host struct {
-	ID        string    `json:"id"`
-	Platform  string    `json:"platform"`
-	Name      string    `json:"name"`
-	BaseURL   string    `json:"base_url"`          // web URL, e.g. https://github.com
-	APIURL    string    `json:"api_url,omitempty"` // API base when zenith can't derive it from BaseURL
-	TokenEnv  string    `json:"token_env"`
-	CreatedBy string    `json:"created_by"`
-	CreatedAt time.Time `json:"created_at"`
+	ID       string `json:"id"`
+	Platform string `json:"platform"`
+	Name     string `json:"name"`
+	BaseURL  string `json:"base_url"`          // web URL, e.g. https://github.com
+	APIURL   string `json:"api_url,omitempty"` // API base when zenith can't derive it from BaseURL
+	TokenEnv string `json:"token_env"`
+	// WebhookSecretEnv names the console's environment variable holding the
+	// webhook secret; "" means the host's webhook is off.
+	WebhookSecretEnv string    `json:"webhook_secret_env,omitempty"`
+	CreatedBy        string    `json:"created_by"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // Repo is a repository tasks may run on (the allowlist).
@@ -68,6 +71,13 @@ type Task struct {
 	Model      string `json:"model,omitempty"`
 	// ApprovePlan: the agent proposes a plan first and waits for approval.
 	ApprovePlan bool `json:"approve_plan,omitempty"`
+	// Source is where the task came from: "" (the console) or "issue".
+	// Issue tasks report back on IssueNumber; ProjectID is GitLab's
+	// numeric project ID for its API.
+	Source      string `json:"source,omitempty"`
+	IssueNumber int    `json:"issue_number,omitempty"`
+	IssueURL    string `json:"issue_url,omitempty"`
+	ProjectID   string `json:"-"`
 
 	Status          string     `json:"status"`
 	ExitCode        *int       `json:"exit_code,omitempty"`
@@ -106,6 +116,9 @@ type Task struct {
 	PublishedBy      string     `json:"published_by,omitempty"`
 	PublishedAt      *time.Time `json:"published_at,omitempty"`
 }
+
+// SourceIssue marks a task started from an issue (label or comment).
+const SourceIssue = "issue"
 
 // Resume actions.
 const (
@@ -216,4 +229,11 @@ type TaskStore interface {
 	ListEvents(ctx context.Context, taskID string, after, limit int) ([]TaskEvent, error)
 	// LastEventSeq returns the highest stored seq (0 when none).
 	LastEventSeq(ctx context.Context, taskID string) (int, error)
+
+	// FindRepo returns the allowed repository with path on the host.
+	FindRepo(ctx context.Context, hostID, path string) (Repo, error)
+	// NewDelivery records a webhook delivery and reports whether it is new.
+	NewDelivery(ctx context.Context, hostID, deliveryID string) (bool, error)
+	// DeleteDeliveriesBefore forgets deliveries received before t.
+	DeleteDeliveriesBefore(ctx context.Context, t time.Time) (int, error)
 }
