@@ -19,7 +19,9 @@ Security fixes go into the latest minor release. Upgrade to it to get them; olde
 - **Database**: TLS (`sslmode=require` or stricter) and a dedicated user. The database holds session hashes, the
   audit log and the licence key pasted in the UI.
 - **Docker socket**: the console starts sandboxes through the Docker daemon. Whoever controls the console, or its
-  socket, controls the host. Run it on a dedicated host or VM, or point `DOCKER_HOST` at a separate daemon.
+  socket, controls the host. Run it on a dedicated host or VM, or point `DOCKER_HOST` at a separate daemon. The
+  Kubernetes executor needs no socket: only pods and pods/exec in its sandbox namespace
+  (`deploy/kubernetes/sandboxes.yaml`); keep that namespace for sandboxes alone.
 - **The agent** runs code from the repositories it works on, in a container per task: no code host token (only the
   clone step has it), all capabilities dropped, no-new-privileges, CPU, memory and process limits. It has network
   access. The model key of the task's profile is in the sandbox for zenith; zenith gives the agent's commands a cleaned

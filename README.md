@@ -40,6 +40,11 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_TASK_TIMEOUT` | | Default `1h`. |
 | `ZENITH_CONSOLE_MAX_CONCURRENCY` | | Cap on tasks at once, on top of the licence (free core: 1). |
 | `ZENITH_CONSOLE_DOCKER` | | The docker CLI, default `docker`. |
+| `ZENITH_CONSOLE_EXECUTOR` | | `docker` (default) or `kubernetes` (needs the `kubernetes` licence feature). |
+| `ZENITH_CONSOLE_KUBECONFIG` | | Path to a kubeconfig; empty when the console runs in the cluster. |
+| `ZENITH_CONSOLE_KUBE_NAMESPACE`, `_KUBE_SERVICE_ACCOUNT` | | Where sandbox pods run, and as whom (see `deploy/kubernetes/sandboxes.yaml`). |
+| `ZENITH_CONSOLE_KUBE_EPHEMERAL_STORAGE` | | Workspace and disk per sandbox, default `10Gi`. `SANDBOX_CPUS` and `SANDBOX_MEMORY` set CPU and memory. |
+| `ZENITH_CONSOLE_KUBE_NODE_SELECTOR` | | `key=value,...` for sandbox pods. |
 | `ZENITH_CONSOLE_TRIGGER_LABEL` | | Issue label that starts a task, default `zenith`. |
 
 Health checks: `GET /healthz` (process) and `GET /readyz` (database).
@@ -75,6 +80,15 @@ environment and its own process can't be read through `/proc`).
 **Usage** shows tokens and cost per repository, as zenith counted them. With a licence that has `budgets`, admins set
 daily token budgets (UTC) for all repositories and for each repository: a task that would start over a budget doesn't
 start, and a running one is given what is left (`--max-tokens`).
+
+### Kubernetes (paid)
+
+With the `kubernetes` feature, `ZENITH_CONSOLE_EXECUTOR=kubernetes` runs every task step in its own pod instead of a
+Docker container: one container from the zenith image that only waits, with the workspace on an emptyDir, run as uid
+10001 with no privileges, no capabilities, the default seccomp profile, no service-account token and CPU, memory and
+storage limits. The console runs each step (clone, git, zenith) through the exec API and gives secrets (the clone
+token, model keys) on the exec's stdin, so they appear neither in the pod spec nor in the API server's audit log.
+`deploy/kubernetes/sandboxes.yaml` has the namespace, RBAC and a no-ingress NetworkPolicy.
 
 ### Schedules and the audit log (paid)
 

@@ -131,7 +131,14 @@ func (s *sandbox) Run(ctx context.Context, args []string, env map[string]string,
 	s.f.Calls = append(s.f.Calls, Call{JobID: s.job.ID, Args: args, Env: maps.Clone(env), Written: maps.Clone(s.written), Git: s.git})
 	s.f.mu.Unlock()
 	if s.s.Started != nil {
-		close(s.s.Started)
+		// Scripts are copied per sandbox but share the channel: close once.
+		s.f.mu.Lock()
+		select {
+		case <-s.s.Started:
+		default:
+			close(s.s.Started)
+		}
+		s.f.mu.Unlock()
 	}
 	for _, l := range s.s.Lines {
 		onLine(l)

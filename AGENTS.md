@@ -6,7 +6,7 @@ licence keys, and ELv2 forbids circumventing them. The agent it drives,
 [`zenith`](https://github.com/divmora/zenith), is Apache 2.0: never copy console code into the agent repo,
 and never put agent logic (prompts, tools, verification) in the console.
 
-The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C5** in progress (schedules and the audit page done; the Kubernetes executor and metrics next).
+The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C5** in progress (schedules, audit page and the Kubernetes executor done; metrics next).
 
 ## Layout
 
@@ -28,7 +28,8 @@ internal/models/      model profiles (as in code-review-console): key variable r
 internal/hosts/       code host APIs the console calls itself: issue comments (through Sanitize, copied from
                       zenith), GitLab membership checks
 internal/executor/    sandboxes: Docker (volume per task, clone container with the token, zenith container
-                      without it); executortest/ is a scripted fake
+                      without it) and Kubernetes (pod per step, every step through exec, secrets on the exec's
+                      stdin); executortest/ is a scripted fake
 internal/store/       Store interface, Memory (tests), Postgres (pgx) with embedded migrations
                       applied under an advisory lock
 ```
@@ -77,6 +78,9 @@ internal/store/       Store interface, Memory (tests), Postgres (pgx) with embed
 ```bash
 make test       # go test -race ./...
 make test-db    # plus PostgreSQL store tests in Docker
+ZENITH_CONSOLE_TEST_KUBECONFIG=<throwaway kind cluster's kubeconfig> ZENITH_CONSOLE_TEST_KUBE_HOST_IP=<docker
+network gateway> go test -run TestKubernetesRunsZenith ./internal/executor/
+                # the Kubernetes executor on a real cluster (never point it at your usual kubeconfig)
 ZENITH_CONSOLE_TEST_DOCKER=1 go test ./internal/executor/ ./internal/tasks/
                 # the real zenith image with a fake model: a public repo (executor), and plan → approve →
                 # publish against a local HTTPS git server and a fake GitHub API (tasks)
