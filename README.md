@@ -2,7 +2,7 @@
 
 Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmora's autonomous coding agent. Give it a task from the UI, the API or an issue; the console runs the Zenith agent in a sandbox, shows you its plan and its work live, and opens the pull request when you approve.
 
-> **Status: early development (C3).** Sign in, add a code host and repositories, give the agent tasks from the console
+> **Status: early development (C4).** Sign in, add a code host and repositories, give the agent tasks from the console
 > or from issues, review its plan first if you like, follow it live, read the diff and open the pull request. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start (Docker Compose)
@@ -32,8 +32,9 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_LICENSE_KEY` / `_LICENSE_FILE` | | A Divmora licence key. Without one, an admin can paste a key in the UI. |
 | `ZENITH_CONSOLE_ADDR` | | Listen address, default `:8080`. |
 | `ZENITH_CONSOLE_ZENITH_IMAGE` | | The zenith image tasks run in, default `ghcr.io/divmora/zenith:0.1.1`. |
-| `ZENITH_CONSOLE_DEFAULT_MODEL` | | zenith model spec for tasks that name none, e.g. `bedrock:<model-id>`. |
-| `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Variables copied into every sandbox for the model (e.g. `AWS_REGION,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN` or `ANTHROPIC_API_KEY`). Until the model proxy (C4) the agent can read these. |
+| Model keys | | The variables the **Models** page's profiles name: a provider's own (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or `ZENITH_MODEL_KEY_<NAME>`; for Bedrock, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`. |
+| `ZENITH_CONSOLE_DEFAULT_MODEL` | | Only until a profile exists on the Models page: a zenith model spec, with its variables listed in `SANDBOX_PASS_ENV`. |
+| `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Extra variables copied into every sandbox (for example `HTTPS_PROXY`). |
 | `ZENITH_CONSOLE_SANDBOX_NETWORK` | | Docker network for sandboxes (default bridge). |
 | `ZENITH_CONSOLE_SANDBOX_CPUS`, `_SANDBOX_MEMORY`, `_SANDBOX_PIDS` | | Per-sandbox limits, default `2`, `4g`, `1024`. |
 | `ZENITH_CONSOLE_TASK_TIMEOUT` | | Default `1h`. |
@@ -61,6 +62,19 @@ Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 The same through the API: `POST /api/v1/hosts`, `/repos` and `/tasks` (`approve_plan: true` for a plan first), then
 `GET /api/v1/tasks/{id}/events` (server-sent events), `GET /api/v1/tasks/{id}/diff`,
 `POST /api/v1/tasks/{id}/approve` or `/feedback`, and `POST /api/v1/tasks/{id}/publish`.
+
+### Models, usage and budgets
+
+Admins add model profiles on the **Models** page: a name, zenith's provider and model ID, the variable holding the key
+(never the key itself), an optional endpoint (a gateway or a self-hosted model) or Bedrock region, and prices per
+million tokens. One profile is the default; others can follow it as fallbacks, which zenith tries in order. A task
+picks a profile or uses the default. The console passes the profile's key into the task's sandbox under the
+provider's own variable, where zenith reads it; the agent's commands never see it (zenith gives them a cleaned
+environment and its own process can't be read through `/proc`).
+
+**Usage** shows tokens and cost per repository, as zenith counted them. With a licence that has `budgets`, admins set
+daily token budgets (UTC) for all repositories and for each repository: a task that would start over a budget doesn't
+start, and a running one is given what is left (`--max-tokens`).
 
 ### From issues
 

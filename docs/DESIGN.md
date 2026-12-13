@@ -1,6 +1,6 @@
 # Zenith Console: design
 
-Status: agreed 2026-12-13; C0 to C3 built. Covers the **console repo only** (`divmora/zenith-console`, Elastic
+Status: agreed 2026-12-13; C0 to C4 built. Covers the **console repo only** (`divmora/zenith-console`, Elastic
 License 2.0). The agent is [`divmora/zenith`](https://github.com/divmora/zenith) (Apache 2.0); its design is in
 that repo's `docs/DESIGN.md`.
 
@@ -50,11 +50,11 @@ features behind a Divmora licence key (license-go DIV1 tokens), split by feature
 
 ## 4. Security model
 
-- **Model proxy.** The sandbox gets no provider credentials. The console exposes a model endpoint and gives each task
-  a short-lived token valid only for that task. This closes the gap in zenith's `SECURITY.md` (commands in the
-  sandbox run as the same user as zenith) and is where cost is counted and budgets are enforced.
-  *Open:* an OpenAI-compatible endpoint needs no change in zenith but loses provider features such as Anthropic and
-  Bedrock prompt caching; a pass-through per provider keeps them. Decide in C4.
+- **Model keys (decided 2026-12-13: as in code-review-console).** Admins keep model profiles that name the console's
+  key variables; the console passes the task's key into its sandbox under the provider's own variable. zenith keeps it
+  from the agent's commands (cleaned environment) and its process unreadable through `/proc` (zenith #13). Cost and
+  budgets come from zenith's own usage count. A model proxy (a pass-through per provider, with Bedrock requests
+  re-signed, so keys never enter sandboxes) stays a later hardening option.
 - **No secrets in the workspace.** Clone tokens are removed before the agent runs; host tokens exist only in the
   publish step.
 - **Sandbox limits.** CPU, memory, process count and run time per task; network egress allowlist (paid).
@@ -116,7 +116,7 @@ failed and retryable), so the status keeps saying what the agent did. Every chan
 | C1 | Run a task | Code host and repository allowlist; task form; Docker executor runs `zenith run`; events stored and streamed; result and diff view |
 | C2 | Plan and publish | Checkpoint stored; approve and feedback in the UI; resume in a new sandbox; publish with the host credential |
 | C3 | Triggers | Webhooks; issue label and `/zenith` comment; status and PR link posted back to the issue |
-| C4 | Model proxy | Per-task tokens; cost per task and repository; the open question in section 4 decided |
+| C4 | Models and usage | Model profiles with named keys, default and fallbacks; cost per task and repository; daily budgets (paid) |
 | C5 | Paid features | Kubernetes executor, parallel tasks, scheduled runs, budgets, audit log, metrics |
 | C6 | Release | license-portal product entry, Zoho items, docs site, `ghcr.io/divmora/zenith-console` image |
 

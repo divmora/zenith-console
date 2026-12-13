@@ -315,14 +315,28 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.
 	case in.Persona != "" && !personaRE.MatchString(in.Persona):
 		badRequest(w, "persona must be a persona name such as sentinel")
 		return
-	case in.Model != "" && !modelRE.MatchString(in.Model):
-		badRequest(w, "model must be a zenith model spec such as bedrock:<model-id>")
+	case in.Model != "" && !personaRE.MatchString(in.Model) && !modelRE.MatchString(in.Model):
+		badRequest(w, "model must be the name of a model profile")
 		return
 	case in.BaseBranch != "" && !validBranch(in.BaseBranch):
 		badRequest(w, "base_branch is not a valid branch name")
 		return
 	}
 	ctx := r.Context()
+	if in.Model != "" {
+		// A model profile's name; a raw provider:model spec only while no
+		// profile exists (ZENITH_CONSOLE_DEFAULT_MODEL setups).
+		profiles, err := s.Store.ListModelProfiles(ctx)
+		if err != nil {
+			s.serverError(w, err)
+			return
+		}
+		_, perr := s.Store.GetModelProfile(ctx, in.Model)
+		if len(profiles) > 0 && perr != nil || len(profiles) == 0 && !modelRE.MatchString(in.Model) {
+			badRequest(w, "no model "+strconv.Quote(in.Model)+": pick one from the Models page")
+			return
+		}
+	}
 	repo, err := s.Store.GetRepo(ctx, in.RepoID)
 	if errors.Is(err, store.ErrNotFound) {
 		badRequest(w, "no such repository: an admin has to allow it first")

@@ -1,0 +1,350 @@
+// Package models holds the model profiles tasks run with, managed in the
+// console (the database), as in code-review-console. API keys are never
+// stored: a profile names the console's environment variable that holds
+// its key (api_key_env), and the console passes the key into the task's
+// sandbox under the provider's own variable (ANTHROPIC_API_KEY, ...), where
+// zenith reads it. zenith keeps keys out of the agent's commands (they get a
+// cleaned environment) and its own process unreadable through /proc.
+package models
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/divmora/zenith-console/internal/store"
+)
+
+// Provider is a zenith provider and the variables it reads.
+type Provider struct {
+	Name string `json:"name"`
+	// KeyEnv is where zenith reads the key ("" = no key, e.g. Bedrock,
+	// which uses AWS credentials).
+	KeyEnv string `json:"key_env,omitempty"`
+	// KeyOptional: a local or self-hosted endpoint may need no key.
+	KeyOptional bool `json:"key_optional,omitempty"`
+	// BaseEnv is where zenith reads an endpoint override ("" = fixed).
+	BaseEnv string `json:"base_url_env,omitempty"`
+}
+
+// Providers are zenith's providers (github.com/divmora/zenith pkg/llm).
+var Providers = []Provider{
+	{Name: "anthropic", KeyEnv: "ANTHROPIC_API_KEY", BaseEnv: "ANTHROPIC_BASE_URL"},
+	{Name: "azure", KeyEnv: "AZURE_OPENAI_API_KEY", BaseEnv: "AZURE_OPENAI_BASE_URL"},
+	{Name: "bedrock", BaseEnv: "AWS_ENDPOINT_URL_BEDROCK_RUNTIME"},
+	{Name: "deepseek", KeyEnv: "DEEPSEEK_API_KEY"},
+	{Name: "gemini", KeyEnv: "GEMINI_API_KEY", BaseEnv: "GEMINI_BASE_URL"},
+	{Name: "groq", KeyEnv: "GROQ_API_KEY"},
+	{Name: "litellm", KeyEnv: "LITELLM_API_KEY", KeyOptional: true, BaseEnv: "LITELLM_BASE_URL"},
+	{Name: "mistral", KeyEnv: "MISTRAL_API_KEY"},
+	{Name: "ollama", KeyOptional: true, BaseEnv: "OLLAMA_BASE_URL"},
+	{Name: "openai", KeyEnv: "OPENAI_API_KEY", BaseEnv: "OPENAI_BASE_URL"},
+	{Name: "openai-compatible", KeyEnv: "OPENAI_COMPATIBLE_API_KEY", KeyOptional: true, BaseEnv: "OPENAI_COMPATIBLE_BASE_URL"},
+	{Name: "openrouter", KeyEnv: "OPENROUTER_API_KEY"},
+	{Name: "together", KeyEnv: "TOGETHER_API_KEY"},
+	{Name: "xai", KeyEnv: "XAI_API_KEY"},
+}
+
+// ProviderByName returns the named provider.
+func ProviderByName(name string) (Provider, bool) {
+	i := slices.IndexFunc(Providers, func(p Provider) bool { return p.Name == name })
+	if i < 0 {
+		return Provider{}, false
+	}
+	return Providers[i], true
+}
+
+// awsCredentials are copied from the console into sandboxes for Bedrock.
+var awsCredentials = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_REGION", "AWS_DEFAULT_REGION"}
+
+// ModelKeyPrefix is the prefix for model key variables that aren't a
+// provider's own key name: ZENITH_MODEL_KEY_KIMI, say.
+const ModelKeyPrefix = "ZENITH_MODEL_KEY_"
+
+var envNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
+
+// CheckKeyEnv allows only variables meant for model keys as a profile's
+// api_key_env: a provider's own key name or ZENITH_MODEL_KEY_<NAME>. The
+// variable is copied into sandboxes and sent to the profile's endpoint, so
+// any other name (the OIDC client secret, a code host token) could leave
+// the console.
+func CheckKeyEnv(name string) error {
+	if !envNameRe.MatchString(name) {
+		return fmt.Errorf("api_key_env %q: use an environment variable name such as OPENAI_API_KEY", name)
+	}
+	if name == "GOOGLE_API_KEY" || slices.ContainsFunc(Providers, func(p Provider) bool { return p.KeyEnv == name }) ||
+		strings.HasPrefix(name, ModelKeyPrefix) && len(name) > len(ModelKeyPrefix) {
+		return nil
+	}
+	return fmt.Errorf("api_key_env %q: use a provider's key variable (such as OPENAI_API_KEY) or one named %s<NAME>, so no other secret of the console can be sent as a model key", name, ModelKeyPrefix)
+}
+
+var (
+	nameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,40}$`)
+	modelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`)
+	regionRe = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-\d$`)
+)
+
+// Validate checks a profile before it is saved.
+func Validate(p store.ModelProfile) error {
+	prov, ok := ProviderByName(p.Provider)
+	switch {
+	case !nameRe.MatchString(p.Name):
+		return errors.New("name: lower-case letters, digits, '.', '_' or '-', up to 41 characters")
+	case !ok:
+		return fmt.Errorf("provider %q is not one of zenith's", p.Provider)
+	case !modelRe.MatchString(p.Model):
+		return errors.New("model: the provider's model ID, without spaces or commas")
+	case p.InputPrice < 0 || p.OutputPrice < 0:
+		return errors.New("prices cannot be negative")
+	case p.Region != "" && (p.Provider != "bedrock" || !regionRe.MatchString(p.Region)):
+		return errors.New("region applies to Bedrock only, e.g. us-east-1")
+	case p.APIKeyEnv != "" && prov.KeyEnv == "":
+		return fmt.Errorf("%s takes no API key variable", p.Provider)
+	}
+	if p.APIKeyEnv != "" {
+		if err := CheckKeyEnv(p.APIKeyEnv); err != nil {
+			return err
+		}
+	}
+	if p.BaseURL != "" {
+		if prov.BaseEnv == "" {
+			return fmt.Errorf("%s has a fixed endpoint: leave base_url empty", p.Provider)
+		}
+		u, err := url.Parse(p.BaseURL)
+		if err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" && u.Scheme != "http" {
+			return errors.New("base_url must be an http(s) address")
+		}
+	}
+	return nil
+}
+
+// Choice is the default model and its fallbacks.
+type Choice struct {
+	Default  string   `json:"default"`
+	Fallback []string `json:"fallback"`
+}
+
+// SettingKey is the settings row holding the Choice.
+const SettingKey = "models"
+
+// Service reads model profiles and turns them into what a sandbox needs.
+type Service struct {
+	Store store.Store
+	// Getenv reads the console's environment (os.Getenv when nil).
+	Getenv func(string) string
+	// LegacySpec is ZENITH_CONSOLE_DEFAULT_MODEL, used while no profile
+	// exists (zenith then reads the variables in SANDBOX_PASS_ENV).
+	LegacySpec string
+}
+
+func (s *Service) getenv(k string) string {
+	if s.Getenv != nil {
+		return s.Getenv(k)
+	}
+	return os.Getenv(k)
+}
+
+// Choice returns the default and fallbacks.
+func (s *Service) Choice(ctx context.Context) (Choice, error) {
+	var c Choice
+	v, err := s.Store.GetSetting(ctx, SettingKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	return c, json.Unmarshal([]byte(v), &c)
+}
+
+// SetChoice saves the default and fallbacks; every name must be a profile.
+func (s *Service) SetChoice(ctx context.Context, c Choice) error {
+	seen := map[string]bool{}
+	for _, n := range append([]string{c.Default}, c.Fallback...) {
+		if n == "" && len(c.Fallback) == 0 {
+			continue
+		}
+		if seen[n] {
+			return fmt.Errorf("%q is listed twice", n)
+		}
+		seen[n] = true
+		if _, err := s.Store.GetModelProfile(ctx, n); err != nil {
+			return fmt.Errorf("no model %q", n)
+		}
+	}
+	if c.Fallback == nil {
+		c.Fallback = []string{}
+	}
+	b, _ := json.Marshal(c)
+	return s.Store.SetSetting(ctx, SettingKey, string(b))
+}
+
+// KeySet reports whether the console has the profile's key (always true
+// for providers that need none; Bedrock needs AWS credentials).
+func (s *Service) KeySet(p store.ModelProfile) bool {
+	prov, _ := ProviderByName(p.Provider)
+	if p.Provider == "bedrock" {
+		return s.getenv("AWS_ACCESS_KEY_ID") != "" && s.getenv("AWS_SECRET_ACCESS_KEY") != ""
+	}
+	if prov.KeyEnv == "" || prov.KeyOptional && p.APIKeyEnv == "" {
+		return true
+	}
+	return s.getenv(cmp(p.APIKeyEnv, prov.KeyEnv)) != ""
+}
+
+// Env is what a sandbox needs for the profile: its key under the
+// provider's own variable, its endpoint, and AWS credentials for Bedrock.
+func (s *Service) Env(p store.ModelProfile) map[string]string {
+	env := map[string]string{}
+	prov, ok := ProviderByName(p.Provider)
+	if !ok {
+		return env
+	}
+	if prov.KeyEnv != "" {
+		if v := s.getenv(cmp(p.APIKeyEnv, prov.KeyEnv)); v != "" {
+			env[prov.KeyEnv] = v
+		}
+	}
+	if p.BaseURL != "" && prov.BaseEnv != "" {
+		env[prov.BaseEnv] = p.BaseURL
+	}
+	if p.Provider == "bedrock" {
+		for _, n := range awsCredentials {
+			if v := s.getenv(n); v != "" {
+				env[n] = v
+			}
+		}
+		if p.Region != "" {
+			env["AWS_REGION"] = p.Region
+		}
+	}
+	return env
+}
+
+// Resolved is the model a task runs with.
+type Resolved struct {
+	// Spec is zenith's --model: the profile first, fallbacks after,
+	// comma-separated. Empty when no model is configured.
+	Spec string
+	Env  map[string]string
+	// Primary is the first profile (zero for the legacy spec).
+	Primary store.ModelProfile
+	// Skipped are fallbacks left out because their variables clash with
+	// an earlier profile's (two endpoints for one provider).
+	Skipped []string
+}
+
+// ErrNoModel means no model is configured.
+var ErrNoModel = errors.New("no model is configured: add one on the Models page")
+
+// Resolve returns what a task asking for name ("" = the default) runs
+// with: that profile, then the default's fallbacks.
+func (s *Service) Resolve(ctx context.Context, name string) (Resolved, error) {
+	profiles, err := s.Store.ListModelProfiles(ctx)
+	if err != nil {
+		return Resolved{}, err
+	}
+	if len(profiles) == 0 {
+		if s.LegacySpec == "" {
+			return Resolved{}, ErrNoModel
+		}
+		return Resolved{Spec: s.LegacySpec, Env: map[string]string{}}, nil
+	}
+	c, err := s.Choice(ctx)
+	if err != nil {
+		return Resolved{}, err
+	}
+	first := cmp(name, c.Default)
+	if first == "" {
+		first = profiles[0].Name
+	}
+	chain := []string{first}
+	for _, f := range c.Fallback {
+		if !slices.Contains(chain, f) {
+			chain = append(chain, f)
+		}
+	}
+	byName := map[string]store.ModelProfile{}
+	for _, p := range profiles {
+		byName[p.Name] = p
+	}
+	var r Resolved
+	r.Env = map[string]string{}
+	var specs []string
+	// zenith reads one set of variables per provider, so every profile of
+	// a provider in the chain must use the same key, endpoint and region.
+	binding := map[string]string{}
+	for i, n := range chain {
+		p, ok := byName[n]
+		if !ok {
+			if i == 0 {
+				return Resolved{}, fmt.Errorf("no model %q", n)
+			}
+			continue
+		}
+		prov, _ := ProviderByName(p.Provider)
+		b := cmp(p.APIKeyEnv, prov.KeyEnv) + "|" + p.BaseURL + "|" + p.Region
+		if old, ok := binding[p.Provider]; ok && old != b {
+			r.Skipped = append(r.Skipped, n)
+			continue
+		}
+		binding[p.Provider] = b
+		env := s.Env(p)
+		if i > 0 && clashes(r.Env, env) {
+			r.Skipped = append(r.Skipped, n)
+			continue
+		}
+		for k, v := range env {
+			r.Env[k] = v
+		}
+		if i == 0 {
+			r.Primary = p
+		}
+		specs = append(specs, p.Spec())
+	}
+	r.Spec = strings.Join(specs, ",")
+	return r, nil
+}
+
+// BySpec returns the profile whose spec is spec (the model a run reports).
+func (s *Service) BySpec(ctx context.Context, spec string) (store.ModelProfile, bool) {
+	first, _, _ := strings.Cut(spec, ",")
+	profiles, err := s.Store.ListModelProfiles(ctx)
+	if err != nil {
+		return store.ModelProfile{}, false
+	}
+	for _, p := range profiles {
+		if p.Spec() == first {
+			return p, true
+		}
+	}
+	return store.ModelProfile{}, false
+}
+
+// Cost is what tokens cost at the profile's prices, in USD.
+func Cost(p store.ModelProfile, inputTokens, outputTokens int64) float64 {
+	return (float64(inputTokens)*p.InputPrice + float64(outputTokens)*p.OutputPrice) / 1e6
+}
+
+func clashes(a, b map[string]string) bool {
+	for k, v := range b {
+		if old, ok := a[k]; ok && old != v {
+			return true
+		}
+	}
+	return false
+}
+
+func cmp(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

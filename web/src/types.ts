@@ -76,6 +76,12 @@ export interface Task {
   has_checkpoint: boolean;
   approve_plan?: boolean;
   source?: "issue";
+  model_spec?: string;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  model_calls: number;
+  cost_usd: number;
   issue_number?: number;
   issue_url?: string;
   resume_action?: "approve" | "feedback";
@@ -186,3 +192,52 @@ export const PERSONAS: { name: string; title: string }[] = [
   { name: "probe", title: "Probe: tests" },
   { name: "scribe", title: "Scribe: documentation" },
 ];
+
+export interface ModelProfile {
+  name: string;
+  provider: string;
+  model: string;
+  api_key_env?: string;
+  base_url?: string;
+  region?: string;
+  input_price: number;
+  output_price: number;
+  key_set: boolean;
+}
+
+export interface Provider {
+  name: string;
+  key_env?: string;
+  key_optional?: boolean;
+  base_url_env?: string;
+}
+
+export interface ModelsList {
+  profiles: ModelProfile[];
+  default: string;
+  fallback: string[];
+  providers: Provider[];
+  legacy_default?: string;
+  key_prefix: string;
+}
+
+export interface RepoUsage {
+  repo_path: string;
+  tasks: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export interface UsageReport {
+  since: string;
+  days: number;
+  repos: RepoUsage[];
+  budgets: {
+    daily_token_budget: number;
+    repo_daily_token_budget: number;
+    licensed: boolean;
+    used_today: number;
+    today_by_repo: RepoUsage[];
+  };
+}

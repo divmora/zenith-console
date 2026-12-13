@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { PERSONAS, type Repo, type Task } from "@/types";
+import { PERSONAS, type ModelsList, type Repo, type Task } from "@/types";
 
 export default function NewTaskPage() {
   const me = useMe();
@@ -19,6 +19,12 @@ export default function NewTaskPage() {
   const [persona, setPersona] = useState("");
   const [model, setModel] = useState("");
   const [approvePlan, setApprovePlan] = useState(false);
+  const [models, setModels] = useState<ModelsList | null>(null);
+  useEffect(() => {
+    get<ModelsList>("/api/v1/models")
+      .then(setModels)
+      .catch(() => undefined);
+  }, []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -113,9 +119,24 @@ export default function NewTaskPage() {
                   ))}
                 </Select>
               </Field>
-              <Field label="Model" htmlFor="model" hint="A zenith model spec. Leave empty for the console's default.">
-                <Input id="model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="bedrock:<model-id>" />
-              </Field>
+              {models && models.profiles.length > 0 ? (
+                <Field label="Model" htmlFor="model" hint="Fallbacks from the Models page follow it.">
+                  <Select id="model" value={model} onChange={(e) => setModel(e.target.value)}>
+                    <option value="">Default ({models.default})</option>
+                    {models.profiles
+                      .filter((p) => p.name !== models.default)
+                      .map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name}: {p.provider}:{p.model}
+                        </option>
+                      ))}
+                  </Select>
+                </Field>
+              ) : (
+                <Field label="Model" htmlFor="model" hint="A zenith model spec. Leave empty for the console's default.">
+                  <Input id="model" value={model} onChange={(e) => setModel(e.target.value)} placeholder={models?.legacy_default || "bedrock:<model-id>"} />
+                </Field>
+              )}
             </div>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={approvePlan} onChange={(e) => setApprovePlan(e.target.checked)} />

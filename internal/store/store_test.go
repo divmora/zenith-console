@@ -25,7 +25,7 @@ func stores(t *testing.T) map[string]func(t *testing.T) (Store, func(time.Time))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := p.pool.Exec(ctx, `TRUNCATE sessions, audit_log, settings, task_events, tasks, repos, hosts, webhook_deliveries`); err != nil {
+			if _, err := p.pool.Exec(ctx, `TRUNCATE sessions, audit_log, settings, task_events, tasks, repos, hosts, webhook_deliveries, model_profiles`); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(p.Close)

@@ -6,7 +6,7 @@ licence keys, and ELv2 forbids circumventing them. The agent it drives,
 [`zenith`](https://github.com/divmora/zenith), is Apache 2.0: never copy console code into the agent repo,
 and never put agent logic (prompts, tools, verification) in the console.
 
-The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C3** (C4, the model proxy, is next).
+The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C4** (C5, the paid features, is next).
 
 ## Layout
 
@@ -23,6 +23,8 @@ web/                  the web UI: React 18 + Vite + Tailwind 4, shadcn-style com
                       CSP allows no inline styles), pnpm; `make web` builds it into internal/server/ui
 internal/tasks/       the runner: claims queued tasks within the concurrency limit, heartbeats, cancel,
                       stale-task recovery, history retention; Hub wakes event streams
+internal/models/      model profiles (as in code-review-console): key variable rules, the default and fallbacks,
+                      turning a task's model into zenith's --model chain and the sandbox's provider variables
 internal/hosts/       code host APIs the console calls itself: issue comments (through Sanitize, copied from
                       zenith), GitLab membership checks
 internal/executor/    sandboxes: Docker (volume per task, clone container with the token, zenith container
@@ -56,6 +58,12 @@ internal/store/       Store interface, Memory (tests), Postgres (pgx) with embed
 - **The console reads zenith, it doesn't reimplement it:** tasks run `zenith run --events -`; the console stores each
   event line as zenith wrote it and takes the outcome from the `task_finished` event's result
   (`github.com/divmora/zenith/pkg/protocol`).
+- **Models:** keys are named (`api_key_env`), never stored; only provider key names or `ZENITH_MODEL_KEY_*` are
+  allowed. In the sandbox a key goes under the provider's own variable. zenith reads one set of variables per
+  provider, so fallbacks of one provider with other settings are left out (`Resolved.Skipped`).
+- **Usage and budgets:** usage is zenith's own count from the result (whole task), stored per task; cost uses the
+  prices of the profile whose spec ran. Budgets (`budgets` feature) are checked before a task starts; what is left
+  goes to zenith as `--max-tokens`. A usage read error lets the task run, as in code-review-console.
 - **Webhooks:** `/webhooks/{host}` is unauthenticated except for the host's signature/secret (named by
   `webhook_secret_env`); deliveries are de-duplicated; tasks start only for allowed repositories and people with
   write access. Everything the console posts to an issue goes through `hosts.Sanitize`.

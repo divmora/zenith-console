@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
-import { KeyRound, ListTodo, LogOut, Moon, Plus, Sun, Warehouse } from "lucide-react";
+import { BarChart3, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, Sun, Warehouse } from "lucide-react";
 import { get, post, setCSRF } from "@/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,8 @@ import NewTaskPage from "@/pages/NewTask";
 import TaskPage from "@/pages/Task";
 import ReposPage from "@/pages/Repos";
 import LicensePage from "@/pages/License";
+import ModelsPage from "@/pages/Models";
+import UsagePage from "@/pages/Usage";
 
 const MeContext = createContext<Me | null>(null);
 
@@ -43,6 +45,8 @@ export default function App() {
             <Route path="/tasks/new" element={<NewTaskPage />} />
             <Route path="/tasks/:id" element={<TaskPage />} />
             <Route path="/repos" element={<ReposPage />} />
+            <Route path="/models" element={<ModelsPage />} />
+            <Route path="/usage" element={<UsagePage />} />
             <Route path="/license" element={<LicensePage />} />
             <Route path="*" element={<p className="text-sm text-muted-foreground">There is no page here.</p>} />
           </Routes>
@@ -57,6 +61,8 @@ function TopBar() {
   const nav = [
     { to: "/", label: "Tasks", icon: ListTodo, end: true },
     { to: "/repos", label: "Repositories", icon: Warehouse },
+    { to: "/models", label: "Models", icon: Cpu },
+    { to: "/usage", label: "Usage", icon: BarChart3 },
     { to: "/license", label: "Licence", icon: KeyRound },
   ];
   async function signOut() {

@@ -19,6 +19,7 @@ import (
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/ee/license"
 	"github.com/divmora/zenith-console/internal/hosts"
+	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
 	"github.com/divmora/zenith-console/internal/version"
@@ -55,6 +56,8 @@ type Server struct {
 	TriggerLabel string
 	// Hosts calls code host APIs (hosts.New() when nil).
 	Hosts *hosts.Client
+	// Models holds the model profiles (built over Store when nil).
+	Models *models.Service
 }
 
 // Handler returns the HTTP handler for all routes.
@@ -74,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/audit", s.Auth.Require(auth.RoleAdmin, s.audit))
 	s.registerTasks(mux)
 	mux.HandleFunc("POST /webhooks/{id}", s.webhook)
+	s.registerModels(mux)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such API"})
 	})

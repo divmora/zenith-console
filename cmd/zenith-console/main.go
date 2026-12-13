@@ -17,6 +17,7 @@ import (
 	"github.com/divmora/zenith-console/internal/config"
 	"github.com/divmora/zenith-console/internal/ee/license"
 	"github.com/divmora/zenith-console/internal/executor"
+	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/server"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
@@ -106,10 +107,11 @@ func serve(log *slog.Logger) error {
 		Cfg: tasks.Config{Image: sb.Image, DefaultModel: sb.DefaultModel, PassEnv: sb.PassEnv,
 			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency},
 		PublicURL: cfg.PublicURL,
+		Models:    &models.Service{Store: db, Getenv: os.Getenv, LegacySpec: sb.DefaultModel},
 	}
 	log.Info("sandbox", "executor", "docker", "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv)
 	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv,
-		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel}
+		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel, Models: runner.Models}
 	go sweepSessions(ctx, db, log)
 	runnerDone := make(chan struct{})
 	go func() { runner.Run(ctx); close(runnerDone) }()
