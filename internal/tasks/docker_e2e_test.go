@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/divmora/zenith-console/internal/executor"
+	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/store"
 )
 
@@ -126,11 +127,19 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	st := store.NewMemory()
 	h, _ := st.CreateHost(ctx, store.Host{Platform: store.PlatformGitHub, Name: "local", BaseURL: gitSrv.URL, APIURL: apiSrv.URL, TokenEnv: "GH_TOKEN"})
 	repo, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/demo", DefaultBranch: "main"})
-	vars := map[string]string{"GH_TOKEN": "local-test-token-123", "OPENAI_COMPATIBLE_BASE_URL": "http://" + ln.Addr().String() + "/v1", "OPENAI_COMPATIBLE_API_KEY": "model-key-456"}
+	// The model is a profile: the console passes its key (from a variable
+	// named in the profile) and endpoint into the sandbox under the
+	// provider's own variables, where zenith reads them.
+	vars := map[string]string{"GH_TOKEN": "local-test-token-123", "ZENITH_MODEL_KEY_FAKE": "model-key-456"}
+	getenv := func(k string) string { return vars[k] }
+	ms := &models.Service{Store: st, Getenv: getenv}
+	if _, err := st.PutModelProfile(ctx, store.ModelProfile{Name: "fake", Provider: "openai-compatible", Model: "fake",
+		APIKeyEnv: "ZENITH_MODEL_KEY_FAKE", BaseURL: "http://" + ln.Addr().String() + "/v1", InputPrice: 1000, OutputPrice: 2000}); err != nil {
+		t.Fatal(err)
+	}
 	r := &Runner{Store: st, Exec: &executor.Docker{Network: "host", CPUs: "1", Memory: "1g", PIDs: 512}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		Getenv: func(k string) string { return vars[k] },
-		Cfg: Config{Image: image, DefaultModel: "openai-compatible:fake", PassEnv: []string{"OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_API_KEY"},
-			TaskTimeout: 10 * time.Minute, Poll: 200 * time.Millisecond}}
+		Getenv: getenv, Models: ms,
+		Cfg: Config{Image: image, TaskTimeout: 10 * time.Minute, Poll: 200 * time.Millisecond}}
 	rctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { r.Run(rctx); close(done) }()
@@ -172,6 +181,10 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	got = wait(tk.ID, func(x store.Task) bool { return store.Finished(x.Status) })
 	if got.Status != store.TaskDone || got.CommitSHA == "" || !got.HasBundle {
 		t.Fatalf("after approval: %s %q", got.Status, got.Error)
+	}
+	// Three model calls of 100 in / 10 out at $1000 / $2000 per million.
+	if got.ModelCalls != 3 || got.InputTokens != 300 || got.OutputTokens != 30 || got.ModelSpec != "openai-compatible:fake" || got.CostUSD < 0.359 || got.CostUSD > 0.361 {
+		t.Errorf("usage = calls %d, in %d, out %d, spec %q, cost %v", got.ModelCalls, got.InputTokens, got.OutputTokens, got.ModelSpec, got.CostUSD)
 	}
 	diff, _ := st.TaskDiff(ctx, tk.ID)
 	if !strings.Contains(diff, "+hello from the plan") {

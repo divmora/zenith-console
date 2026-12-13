@@ -25,7 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { duration, shortSHA, tokens, when } from "@/format";
+import { duration, shortSHA, tokens, usd, when } from "@/format";
 import type { Check, Result, Task, ZenithEvent } from "@/types";
 import { taskTitle } from "./Tasks";
 
@@ -138,10 +138,12 @@ export default function TaskPage() {
             </span>
             {task.status === "cancelled" && task.cancelled_by && <span>stopped by {task.cancelled_by}</span>}
             {usage && (
-              <span title={`${usage.input_tokens} in, ${usage.output_tokens} out`}>
+              <span title={`${usage.input_tokens} in, ${usage.output_tokens} out${usage.cached_input_tokens ? `, ${usage.cached_input_tokens} from cache` : ""}`}>
                 {tokens(usage.input_tokens + usage.output_tokens)} tokens, {usage.model_calls} model calls
+                {task.cost_usd > 0 && `, ${usd(task.cost_usd)}`}
               </span>
             )}
+            {task.model && <span>model {task.model}</span>}
           </p>
         </div>
         {canCancel && (

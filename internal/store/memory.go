@@ -22,6 +22,7 @@ type Memory struct {
 	tasks    map[string]*memTask
 	events   map[string][]TaskEvent
 	delivery map[string]time.Time
+	profiles map[string]ModelProfile
 }
 
 // NewMemory returns an empty in-memory store.

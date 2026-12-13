@@ -264,6 +264,9 @@ func (m *Memory) FinishTask(_ context.Context, id string, f Finish) error {
 		t.checkpoint = nil
 	}
 	t.ResumeAction, t.ResumeText = "", ""
+	if u := f.Usage; u != nil {
+		t.ModelSpec, t.InputTokens, t.OutputTokens, t.CachedTokens, t.ModelCalls, t.CostUSD = u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD
+	}
 	return nil
 }
 
@@ -472,4 +475,104 @@ func (m *Memory) DeleteDeliveriesBefore(_ context.Context, before time.Time) (in
 		}
 	}
 	return n, nil
+}
+
+func (m *Memory) ListModelProfiles(context.Context) ([]ModelProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]ModelProfile, 0, len(m.profiles))
+	for _, p := range m.profiles {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (m *Memory) GetModelProfile(_ context.Context, name string) (ModelProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[name]
+	if !ok {
+		return ModelProfile{}, ErrNotFound
+	}
+	return p, nil
+}
+
+func (m *Memory) PutModelProfile(_ context.Context, p ModelProfile) (ModelProfile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.profiles == nil {
+		m.profiles = map[string]ModelProfile{}
+	}
+	now := m.now().UTC()
+	if old, ok := m.profiles[p.Name]; ok {
+		p.CreatedBy, p.CreatedAt = old.CreatedBy, old.CreatedAt
+	} else {
+		p.CreatedAt = now
+	}
+	p.UpdatedAt = now
+	m.profiles[p.Name] = p
+	return p, nil
+}
+
+func (m *Memory) DeleteModelProfile(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.profiles[name]; !ok {
+		return ErrNotFound
+	}
+	delete(m.profiles, name)
+	return nil
+}
+
+func (m *Memory) finishedSince(since time.Time) []*memTask {
+	var out []*memTask
+	for _, t := range m.tasks {
+		if t.FinishedAt != nil && !t.FinishedAt.Before(since) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (m *Memory) TokensUsed(_ context.Context, since time.Time, repoPath string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	var n int64
+	for _, t := range m.finishedSince(since) {
+		if repoPath == "" || t.RepoPath == repoPath {
+			n += t.InputTokens + t.OutputTokens
+		}
+	}
+	return n, nil
+}
+
+func (m *Memory) UsageByRepo(_ context.Context, since time.Time) ([]RepoUsage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	by := map[string]*RepoUsage{}
+	for _, t := range m.finishedSince(since) {
+		u := by[t.RepoPath]
+		if u == nil {
+			u = &RepoUsage{RepoPath: t.RepoPath}
+			by[t.RepoPath] = u
+		}
+		u.Tasks++
+		u.InputTokens += t.InputTokens
+		u.OutputTokens += t.OutputTokens
+		u.CostUSD += t.CostUSD
+	}
+	out := []RepoUsage{}
+	for _, u := range by {
+		out = append(out, *u)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CostUSD != out[j].CostUSD {
+			return out[i].CostUSD > out[j].CostUSD
+		}
+		return out[i].InputTokens+out[i].OutputTokens > out[j].InputTokens+out[j].OutputTokens
+	})
+	return out, nil
 }

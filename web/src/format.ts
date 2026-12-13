@@ -43,3 +43,9 @@ export function firstLine(s: string, max = 120): string {
   const line = s.split("\n").find((l) => l.trim() !== "") ?? "";
   return line.length > max ? line.slice(0, max - 1) + "…" : line;
 }
+
+export function usd(n?: number): string {
+  if (!n) return "$0";
+  if (n < 0.01) return "<$0.01";
+  return "$" + n.toFixed(n < 100 ? 2 : 0);
+}

@@ -22,8 +22,10 @@ Security fixes go into the latest minor release. Upgrade to it to get them; olde
   socket, controls the host. Run it on a dedicated host or VM, or point `DOCKER_HOST` at a separate daemon.
 - **The agent** runs code from the repositories it works on, in a container per task: no code host token (only the
   clone step has it), all capabilities dropped, no-new-privileges, CPU, memory and process limits. It has network
-  access, and until the model proxy arrives (C4) it can read the model credentials in `ZENITH_CONSOLE_SANDBOX_PASS_ENV`:
-  give those the least access you can (for example a Bedrock-only IAM role with short-lived keys).
+  access. The model key of the task's profile is in the sandbox for zenith; zenith gives the agent's commands a cleaned
+  environment without it and makes its own process unreadable through `/proc`, but code running in the sandbox is
+  untrusted: give model keys the least access you can (for example a Bedrock-only IAM role with short-lived keys, or a
+  gateway key with a spending limit) and set budgets.
 - **Code host tokens**: the console reads them from its environment by name and never stores them. They need write
   access to open pull requests. Only the clone containers and the publish step (`zenith publish`, in its own sandbox,
   after the agent has finished) get them; the agent's sandbox never does. Consider a token per console limited to the
@@ -35,3 +37,5 @@ Security fixes go into the latest minor release. Upgrade to it to get them; olde
   nothing. Only allowed repositories, and only people with write access (comments) start tasks.
 - **Issue text is untrusted input to the agent.** It runs in the same sandbox as any task, without the host token; the
   console's comments back to the issue neutralise mentions and GitLab quick actions in the agent's text.
+- **Model keys** are named, never stored: a profile's `api_key_env` must be a provider's own key variable or
+  `ZENITH_MODEL_KEY_<NAME>`, so no other console secret (OIDC, code host token) can be sent to a model endpoint.

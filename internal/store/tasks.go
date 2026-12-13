@@ -74,10 +74,17 @@ type Task struct {
 	// Source is where the task came from: "" (the console) or "issue".
 	// Issue tasks report back on IssueNumber; ProjectID is GitLab's
 	// numeric project ID for its API.
-	Source      string `json:"source,omitempty"`
-	IssueNumber int    `json:"issue_number,omitempty"`
-	IssueURL    string `json:"issue_url,omitempty"`
-	ProjectID   string `json:"-"`
+	Source string `json:"source,omitempty"`
+	// Usage over all of the task's runs (zenith's own count).
+	ModelSpec    string  `json:"model_spec,omitempty"`
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	CachedTokens int64   `json:"cached_tokens"`
+	ModelCalls   int     `json:"model_calls"`
+	CostUSD      float64 `json:"cost_usd"`
+	IssueNumber  int     `json:"issue_number,omitempty"`
+	IssueURL     string  `json:"issue_url,omitempty"`
+	ProjectID    string  `json:"-"`
 
 	Status          string     `json:"status"`
 	ExitCode        *int       `json:"exit_code,omitempty"`
@@ -158,6 +165,9 @@ type Finish struct {
 	// Checkpoint is zenith's plan checkpoint (awaiting_approval); it
 	// replaces the stored one. Nil keeps it.
 	Checkpoint []byte
+	// Usage replaces the task's usage (zenith reports it over the whole
+	// task, earlier runs included). Nil keeps it.
+	Usage *TaskUsage
 }
 
 // TaskEvent is one zenith event, as zenith wrote it.

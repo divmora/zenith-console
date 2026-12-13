@@ -49,6 +49,7 @@ const (
 // Store is the console's state.
 type Store interface {
 	TaskStore
+	ModelStore
 
 	CreateSession(ctx context.Context, hash []byte, s Session) error
 	// GetSession returns an unexpired session.

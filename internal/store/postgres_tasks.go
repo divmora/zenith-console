@@ -168,7 +168,8 @@ const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text,
 	image, result::text, branch, commit_sha, diff_truncated, diff IS NOT NULL, bundle IS NOT NULL,
 	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
 	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at,
-	source, issue_number, issue_url, project_id`
+	source, issue_number, issue_url, project_id,
+	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd`
 
 func scanTask(row pgx.Row) (Task, error) {
 	var t Task
@@ -178,7 +179,8 @@ func scanTask(row pgx.Row) (Task, error) {
 		&t.CancelRequested, &t.CancelledBy, &t.Image, &result, &t.Branch, &t.CommitSHA, &t.DiffTruncated, &t.HasDiff, &t.HasBundle,
 		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
 		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt,
-		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID)
+		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID,
+		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -291,12 +293,23 @@ func (p *Postgres) FinishTask(ctx context.Context, id string, f Finish) error {
 	}
 	// The checkpoint is replaced when a new one comes, kept otherwise
 	// (an infrastructure failure may be retried), and dropped once done.
+	u, hasUsage := TaskUsage{}, f.Usage != nil
+	if hasUsage {
+		u = *f.Usage
+	}
 	tag, err := p.pool.Exec(ctx, `UPDATE tasks SET status = $2, exit_code = $3, error = $4, result = $5::json, branch = $6, commit_sha = $7,
 		diff = $8, diff_truncated = $9, bundle = $10, finished_at = $11,
 		checkpoint = CASE WHEN $2 = 'done' THEN NULL WHEN $12::bytea IS NOT NULL THEN $12::bytea ELSE checkpoint END,
-		resume_action = '', resume_text = ''
+		resume_action = '', resume_text = '',
+		model_spec = CASE WHEN $13 THEN $14 ELSE model_spec END,
+		input_tokens = CASE WHEN $13 THEN $15 ELSE input_tokens END,
+		output_tokens = CASE WHEN $13 THEN $16 ELSE output_tokens END,
+		cached_tokens = CASE WHEN $13 THEN $17 ELSE cached_tokens END,
+		model_calls = CASE WHEN $13 THEN $18 ELSE model_calls END,
+		cost_usd = CASE WHEN $13 THEN $19 ELSE cost_usd END
 		WHERE id = $1`,
-		id, f.Status, f.ExitCode, f.Error, result, f.Branch, f.CommitSHA, diff, f.DiffTruncated, bundle, p.ts(), checkpoint)
+		id, f.Status, f.ExitCode, f.Error, result, f.Branch, f.CommitSHA, diff, f.DiffTruncated, bundle, p.ts(), checkpoint,
+		hasUsage, u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD)
 	if err != nil {
 		return fmt.Errorf("store: finish task: %w", err)
 	}
@@ -470,4 +483,82 @@ func (p *Postgres) DeleteDeliveriesBefore(ctx context.Context, before time.Time)
 		return 0, err
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+const profileCols = `name, provider, model, api_key_env, base_url, region, input_price, output_price, created_by, created_at, updated_at`
+
+func scanProfile(row pgx.Row) (ModelProfile, error) {
+	var m ModelProfile
+	err := row.Scan(&m.Name, &m.Provider, &m.Model, &m.APIKeyEnv, &m.BaseURL, &m.Region, &m.InputPrice, &m.OutputPrice, &m.CreatedBy, &m.CreatedAt, &m.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ModelProfile{}, ErrNotFound
+	}
+	return m, err
+}
+
+func (p *Postgres) ListModelProfiles(ctx context.Context) ([]ModelProfile, error) {
+	rows, err := p.pool.Query(ctx, `SELECT `+profileCols+` FROM model_profiles ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ModelProfile{}
+	for rows.Next() {
+		m, err := scanProfile(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) GetModelProfile(ctx context.Context, name string) (ModelProfile, error) {
+	return scanProfile(p.pool.QueryRow(ctx, `SELECT `+profileCols+` FROM model_profiles WHERE name = $1`, name))
+}
+
+func (p *Postgres) PutModelProfile(ctx context.Context, m ModelProfile) (ModelProfile, error) {
+	now := p.ts()
+	return scanProfile(p.pool.QueryRow(ctx, `INSERT INTO model_profiles (`+profileCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+		ON CONFLICT (name) DO UPDATE SET provider = EXCLUDED.provider, model = EXCLUDED.model, api_key_env = EXCLUDED.api_key_env,
+			base_url = EXCLUDED.base_url, region = EXCLUDED.region, input_price = EXCLUDED.input_price, output_price = EXCLUDED.output_price,
+			updated_at = EXCLUDED.updated_at
+		RETURNING `+profileCols, m.Name, m.Provider, m.Model, m.APIKeyEnv, m.BaseURL, m.Region, m.InputPrice, m.OutputPrice, m.CreatedBy, now))
+}
+
+func (p *Postgres) DeleteModelProfile(ctx context.Context, name string) error {
+	tag, err := p.pool.Exec(ctx, `DELETE FROM model_profiles WHERE name = $1`, name)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *Postgres) TokensUsed(ctx context.Context, since time.Time, repoPath string) (int64, error) {
+	var n int64
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(sum(input_tokens + output_tokens), 0)::bigint FROM tasks
+		WHERE finished_at >= $1 AND ($2 = '' OR repo_path = $2)`, since.UTC(), repoPath).Scan(&n)
+	return n, err
+}
+
+func (p *Postgres) UsageByRepo(ctx context.Context, since time.Time) ([]RepoUsage, error) {
+	rows, err := p.pool.Query(ctx, `SELECT repo_path, count(*), COALESCE(sum(input_tokens), 0)::bigint, COALESCE(sum(output_tokens), 0)::bigint,
+		COALESCE(sum(cost_usd), 0) FROM tasks WHERE finished_at >= $1 GROUP BY repo_path
+		ORDER BY sum(cost_usd) DESC, sum(input_tokens + output_tokens) DESC`, since.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RepoUsage{}
+	for rows.Next() {
+		var u RepoUsage
+		if err := rows.Scan(&u.RepoPath, &u.Tasks, &u.InputTokens, &u.OutputTokens, &u.CostUSD); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }

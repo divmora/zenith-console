@@ -19,6 +19,7 @@ import (
 	"github.com/divmora/zenith-console/internal/ee/license/licensetest"
 	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/executor/executortest"
+	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
 )
@@ -62,9 +63,16 @@ func TestDevServe(t *testing.T) {
 		}
 		return scripts[kinds[j.ID]]
 	}}
-	runner := &tasks.Runner{Store: st, Exec: fake, Lic: lic, Log: log, Getenv: func(k string) string { return vars[k] },
+	ms := &models.Service{Store: st, Getenv: func(k string) string { return vars[k] }}
+	_, _ = st.PutModelProfile(ctx, store.ModelProfile{Name: "qwen-coder", Provider: "bedrock", Model: "qwen.qwen3-coder-next", Region: "us-east-1", InputPrice: 0.45, OutputPrice: 1.8, CreatedBy: "asha@example.com"})
+	_, _ = st.PutModelProfile(ctx, store.ModelProfile{Name: "claude", Provider: "anthropic", Model: "claude-sonnet-5-5", InputPrice: 3, OutputPrice: 15, CreatedBy: "asha@example.com"})
+	_, _ = st.PutModelProfile(ctx, store.ModelProfile{Name: "gateway", Provider: "openai-compatible", Model: "kimi-k2.5", APIKeyEnv: "ZENITH_MODEL_KEY_GATEWAY", BaseURL: "https://llm.internal.example.com/v1", CreatedBy: "asha@example.com"})
+	_ = ms.SetChoice(ctx, models.Choice{Default: "qwen-coder", Fallback: []string{"claude"}})
+	_ = tasks.SaveBudgets(ctx, st, tasks.Budgets{DailyTokens: 200000, RepoDailyTokens: 120000})
+	vars["ANTHROPIC_API_KEY"], vars["AWS_ACCESS_KEY_ID"], vars["AWS_SECRET_ACCESS_KEY"] = "x", "x", "x"
+	runner := &tasks.Runner{Store: st, Exec: fake, Lic: lic, Log: log, Getenv: func(k string) string { return vars[k] }, Models: ms,
 		Cfg: tasks.Config{Image: "ghcr.io/divmora/zenith:0.1.1", MaxConcurrency: 1, TaskTimeout: time.Hour, Poll: 200 * time.Millisecond}}
-	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }, PublicURL: "http://" + addr}
+	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }, PublicURL: "http://" + addr, Models: ms}
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go runner.Run(rctx)

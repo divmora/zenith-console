@@ -17,9 +17,12 @@ Milestones from [docs/DESIGN.md](docs/DESIGN.md#7-milestones). Remove items once
 - [x] **C3 Triggers**: GitHub and GitLab webhooks per host (signature / secret token, delivery de-duplication); the
   issue label and `/zenith` comments (with `plan` and personas) from people with write access; comments back on the
   issue when the task starts, finishes or proposes a plan, and when its pull request opens.
+- [x] **C4 Models and usage** (the code-review-console approach, decided 2026-12-13): model profiles with named keys,
+  a default and fallbacks; tokens and cost per task and repository; daily token budgets (paid). A model proxy that
+  keeps keys out of sandboxes entirely is a later hardening option.
 
 ## Next
 
-- [ ] **C4 Model proxy**: per-task tokens; cost per task and repository; decide OpenAI-compatible vs pass-through.
-- [ ] **C5 Paid features**: Kubernetes executor, parallel tasks, scheduled runs, budgets, audit log view, metrics.
+- [ ] **C5 Paid features**: Kubernetes executor, parallel tasks, scheduled runs, audit log view, metrics.
+- [ ] **Later**: a model proxy (pass-through per provider, Bedrock re-signed) so model keys never enter sandboxes.
 - [ ] **C6 Release**: license-portal product entry, Zoho items, docs site, image.

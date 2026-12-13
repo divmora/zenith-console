@@ -315,3 +315,66 @@ func TestTriggerContract(t *testing.T) {
 		})
 	}
 }
+
+func TestModelsAndUsageContract(t *testing.T) {
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, setClock := open(t)
+			base := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+			setClock(base)
+			p, err := s.PutModelProfile(ctx, ModelProfile{Name: "qwen", Provider: "bedrock", Model: "qwen.qwen3-coder-next", Region: "us-east-1", InputPrice: 0.5, OutputPrice: 1.8, CreatedBy: "boss"})
+			if err != nil || p.Spec() != "bedrock:qwen.qwen3-coder-next" || !p.CreatedAt.Equal(base) {
+				t.Fatalf("PutModelProfile = %+v, %v", p, err)
+			}
+			setClock(base.Add(time.Hour))
+			p, _ = s.PutModelProfile(ctx, ModelProfile{Name: "qwen", Provider: "bedrock", Model: "qwen.qwen3-coder-next", Region: "us-west-2", CreatedBy: "other"})
+			if p.Region != "us-west-2" || p.CreatedBy != "boss" || !p.CreatedAt.Equal(base) || !p.UpdatedAt.Equal(base.Add(time.Hour)) {
+				t.Errorf("updated profile = %+v", p)
+			}
+			_, _ = s.PutModelProfile(ctx, ModelProfile{Name: "claude", Provider: "anthropic", Model: "claude-sonnet-5-5", APIKeyEnv: "ANTHROPIC_API_KEY", CreatedBy: "boss"})
+			if list, _ := s.ListModelProfiles(ctx); len(list) != 2 || list[0].Name != "claude" {
+				t.Errorf("ListModelProfiles = %+v", list)
+			}
+			if err := s.DeleteModelProfile(ctx, "claude"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.GetModelProfile(ctx, "claude"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("deleted profile: %v", err)
+			}
+
+			// Usage is replaced (zenith reports totals), and summed by repository.
+			code := 0
+			run := func(repo string, at time.Time, u *TaskUsage) string {
+				setClock(at)
+				tk, _ := s.CreateTask(ctx, Task{RepoPath: repo, BaseBranch: "main", Prompt: "p", CreatedBy: "dev"})
+				_, _ = s.ClaimTask(ctx, "r", "img", 0)
+				_ = s.FinishTask(ctx, tk.ID, Finish{Status: TaskDone, ExitCode: &code, Usage: u})
+				return tk.ID
+			}
+			id := run("acme/api", base.Add(2*time.Hour), &TaskUsage{ModelSpec: "bedrock:q", InputTokens: 1000, OutputTokens: 100, CachedTokens: 600, ModelCalls: 4, CostUSD: 0.01})
+			_ = s.FinishTask(ctx, id, Finish{Status: TaskDone, ExitCode: &code, Usage: &TaskUsage{ModelSpec: "bedrock:q", InputTokens: 3000, OutputTokens: 300, ModelCalls: 9, CostUSD: 0.03}})
+			if got, _ := s.GetTask(ctx, id); got.InputTokens != 3000 || got.ModelCalls != 9 || got.CostUSD != 0.03 || got.ModelSpec != "bedrock:q" {
+				t.Errorf("usage not replaced: %+v", got)
+			}
+			_ = s.FinishTask(ctx, id, Finish{Status: TaskDone, ExitCode: &code})
+			if got, _ := s.GetTask(ctx, id); got.InputTokens != 3000 {
+				t.Errorf("usage lost without a new one: %+v", got)
+			}
+			run("acme/web", base.Add(3*time.Hour), &TaskUsage{InputTokens: 500, OutputTokens: 50, CostUSD: 0.5})
+			run("acme/web", base.Add(-48*time.Hour), &TaskUsage{InputTokens: 9999, OutputTokens: 1})
+
+			since := base
+			if n, err := s.TokensUsed(ctx, since, ""); err != nil || n != 3300+550 {
+				t.Errorf("TokensUsed(all) = %d, %v", n, err)
+			}
+			if n, _ := s.TokensUsed(ctx, since, "acme/web"); n != 550 {
+				t.Errorf("TokensUsed(web) = %d", n)
+			}
+			by, err := s.UsageByRepo(ctx, since)
+			if err != nil || len(by) != 2 || by[0].RepoPath != "acme/web" || by[0].CostUSD != 0.5 || by[1].InputTokens != 3000 || by[1].Tasks != 1 {
+				t.Errorf("UsageByRepo = %+v, %v", by, err)
+			}
+		})
+	}
+}

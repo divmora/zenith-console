@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/divmora/zenith-console/internal/ee/license"
 	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/hosts"
+	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/store"
 )
 
@@ -62,6 +64,8 @@ type Runner struct {
 	Now func() time.Time
 	// Hosts comments on the issues tasks came from (hosts.New() when nil).
 	Hosts *hosts.Client
+	// Models resolves model profiles (nil: Cfg.DefaultModel and PassEnv).
+	Models *models.Service
 	// PublicURL is the console's address, for links in those comments.
 	PublicURL string
 
@@ -72,6 +76,9 @@ type Runner struct {
 
 	ctxMu sync.Mutex
 	ctx   context.Context // Run's context, for background work started elsewhere
+
+	notifyMu sync.Mutex
+	notifyQ  map[string][]string // issue comments waiting, per task
 }
 
 func (r *Runner) baseCtx() context.Context {
@@ -255,6 +262,19 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		return
 	}
 
+	// The model: the task's profile (or the default) with fallbacks; a
+	// resumed task keeps the model that made its plan.
+	model, err := r.model(parent, t, cp.Model)
+	if err != nil {
+		fail("%v", err)
+		return
+	}
+	maxTokens, why := r.budget(parent, t)
+	if why != "" {
+		fail("%s", why)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(parent, r.Cfg.TaskTimeout)
 	defer cancel()
 	var mu sync.Mutex
@@ -278,6 +298,9 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	}
 
 	log.Info("task started", "image", t.Image, "resume", t.ResumeAction)
+	if t.ResumeAction == "" {
+		r.NotifyIssue(t, "created")
+	}
 	sb, err := r.Exec.Prepare(ctx, target.job(t.ID, t))
 	if err != nil {
 		prepareFailed(err)
@@ -300,7 +323,11 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	}
 
 	var result json.RawMessage
-	exit, logs, runErr := sb.Run(ctx, r.zenithArgs(t), r.passEnv(), func(line []byte) {
+	env := r.passEnv()
+	for k, v := range model.Env {
+		env[k] = v
+	}
+	exit, logs, runErr := sb.Run(ctx, r.zenithArgs(t, model.Spec, maxTokens), env, func(line []byte) {
 		var h eventHead
 		if err := json.Unmarshal(line, &h); err != nil || h.Type == "" {
 			log.Debug("not a zenith event", "line", truncate(string(line), 200))
@@ -341,6 +368,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 				f.Status, f.Error = string(res.Status), res.Error
 			}
 			f.Branch, f.CommitSHA = res.Branch, res.CommitSHA
+			f.Usage = r.usage(parent, res)
 			if res.CommitSHA != "" && res.BaseSHA != "" && f.Status != store.TaskCancelled {
 				r.collect(parent, log, sb, res, &f)
 			}
@@ -468,6 +496,53 @@ func (r *Runner) target(ctx context.Context, t store.Task) (target, error) {
 	}, nil
 }
 
+// model is what a task runs with. A resumed task (planSpec set) keeps the
+// checkpoint's model; only its variables are looked up.
+func (r *Runner) model(ctx context.Context, t store.Task, planSpec string) (models.Resolved, error) {
+	if r.Models == nil {
+		spec := cmpStr(t.Model, r.Cfg.DefaultModel)
+		if planSpec != "" {
+			spec = ""
+		}
+		return models.Resolved{Spec: spec, Env: map[string]string{}}, nil
+	}
+	if planSpec != "" {
+		if p, ok := r.Models.BySpec(ctx, planSpec); ok {
+			return models.Resolved{Env: r.Models.Env(p), Primary: p}, nil
+		}
+		res, err := r.Models.Resolve(ctx, "")
+		if err != nil && !errors.Is(err, models.ErrNoModel) {
+			return models.Resolved{}, err
+		}
+		return models.Resolved{Env: res.Env}, nil
+	}
+	res, err := r.Models.Resolve(ctx, t.Model)
+	if len(res.Skipped) > 0 {
+		r.Log.Warn("fallback models left out: they need other settings for a provider already in the chain", "task", t.ID, "skipped", res.Skipped)
+	}
+	return res, err
+}
+
+// usage is the task's usage from zenith's result, with its cost at the
+// prices of the profile that ran it.
+func (r *Runner) usage(ctx context.Context, res protocol.Result) *store.TaskUsage {
+	u := &store.TaskUsage{ModelSpec: res.Model, InputTokens: int64(res.Usage.InputTokens), OutputTokens: int64(res.Usage.OutputTokens),
+		CachedTokens: int64(res.Usage.CachedInputTokens), ModelCalls: res.Usage.ModelCalls}
+	if r.Models != nil {
+		if p, ok := r.Models.BySpec(ctx, res.Model); ok {
+			u.CostUSD = models.Cost(p, u.InputTokens, u.OutputTokens)
+		}
+	}
+	return u
+}
+
+func cmpStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
 // passEnv is the environment zenith gets for its model.
 func (r *Runner) passEnv() map[string]string {
 	env := map[string]string{}
@@ -481,9 +556,12 @@ func (r *Runner) passEnv() map[string]string {
 
 // zenithArgs are the arguments for this run of the task: a new run (with
 // a plan first when asked), or a resume after plan review.
-func (r *Runner) zenithArgs(t store.Task) []string {
+func (r *Runner) zenithArgs(t store.Task, spec string, maxTokens int64) []string {
 	common := []string{"--events", "-", "--events-level", "full", "--result", resultPath,
 		"--timeout", max(r.Cfg.TaskTimeout-2*time.Minute, time.Minute).String()}
+	if maxTokens > 0 {
+		common = append(common, "--max-tokens", strconv.FormatInt(maxTokens, 10))
+	}
 	switch t.ResumeAction {
 	case store.ResumeApprove:
 		args := append([]string{"resume", "--checkpoint", checkpointPath, "--approve"}, common...)
@@ -501,12 +579,8 @@ func (r *Runner) zenithArgs(t store.Task) []string {
 	if t.Persona != "" {
 		args = append(args, "--persona", t.Persona)
 	}
-	model := t.Model
-	if model == "" {
-		model = r.Cfg.DefaultModel
-	}
-	if model != "" {
-		args = append(args, "--model", model)
+	if spec != "" {
+		args = append(args, "--model", spec)
 	}
 	if t.ApprovePlan {
 		args = append(args, "--approve-plan", "--checkpoint", checkpointPath)
