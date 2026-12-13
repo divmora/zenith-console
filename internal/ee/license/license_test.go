@@ -188,3 +188,16 @@ func TestVerifyDoesNotInstall(t *testing.T) {
 		t.Errorf("Verify(empty) = %v", err)
 	}
 }
+
+func TestPortalUnlimitedIsZero(t *testing.T) {
+	k := newTestKey(t)
+	c := k.claims("enterprise", time.Now().Add(time.Hour))
+	c.Limits = map[string]int64{"concurrency": -1, "hosts": -1, "retention_days": 365}
+	m := k.manager(t)
+	if err := m.Install(k.sign(t, c), "env"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Limits(); got != (Limits{Concurrency: 0, Hosts: 0, RetentionDays: 365}) {
+		t.Errorf("Limits = %+v (the portal's -1 must mean unlimited)", got)
+	}
+}

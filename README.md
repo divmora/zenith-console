@@ -1,5 +1,7 @@
 # Zenith Console
 
+[Website](https://divmora.github.io/zenith-console/) · [Design](docs/DESIGN.md) · [Roadmap](ROADMAP.md)
+
 Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmora's autonomous coding agent. Give it a task from the UI, the API or an issue; the console runs the Zenith agent in a sandbox, shows you its plan and its work live, and opens the pull request when you approve.
 
 > **Status: early development (C5).** Sign in, add a code host and repositories, give the agent tasks from the console

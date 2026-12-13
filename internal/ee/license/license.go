@@ -250,14 +250,11 @@ func limitsFor(c *lg.Claims) Limits {
 		// An unknown plan keeps the free limits unless the key states its own.
 		l = Free
 	}
-	if v, ok := c.Limits["concurrency"]; ok {
-		l.Concurrency = int(v)
-	}
-	if v, ok := c.Limits["hosts"]; ok {
-		l.Hosts = int(v)
-	}
-	if v, ok := c.Limits["retention_days"]; ok {
-		l.RetentionDays = int(v)
+	// The licence portal writes -1 for "unlimited"; here that is 0.
+	for name, dst := range map[string]*int{"concurrency": &l.Concurrency, "hosts": &l.Hosts, "retention_days": &l.RetentionDays} {
+		if v, ok := c.Limits[name]; ok {
+			*dst = max(int(v), 0)
+		}
 	}
 	return l
 }
