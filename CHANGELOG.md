@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.1.0 (2026-12-13)
+
+
+### Features
+
+* console scaffold with OIDC sign-in, licence keys and PostgreSQL (C0) ([#2](https://github.com/divmora/zenith-console/issues/2)) ([4625ed0](https://github.com/divmora/zenith-console/commit/4625ed06abb4788c59d07b4a690f6478637c916e))
+* Kubernetes executor (C5b) ([#15](https://github.com/divmora/zenith-console/issues/15)) ([ce41a4f](https://github.com/divmora/zenith-console/commit/ce41a4f14026c34f1752c09900dcb38687eba873))
+* model profiles, usage and daily token budgets (C4) ([#13](https://github.com/divmora/zenith-console/issues/13)) ([8da5997](https://github.com/divmora/zenith-console/commit/8da5997a9458f29b4af31381c08ee945a41046b1))
+* plan review and opening pull requests (C2) ([#11](https://github.com/divmora/zenith-console/issues/11)) ([90fc77f](https://github.com/divmora/zenith-console/commit/90fc77fdc0073a22de5408050bf500ffe67347b7))
+* Prometheus metrics and the Metrics page (C5c) ([#16](https://github.com/divmora/zenith-console/issues/16)) ([a1476ef](https://github.com/divmora/zenith-console/commit/a1476efd80fc284af2a48dba83a3b8668a9b1946))
+* run tasks in Docker sandboxes with live events (C1 backend) ([#4](https://github.com/divmora/zenith-console/issues/4)) ([e6ae8cf](https://github.com/divmora/zenith-console/commit/e6ae8cf167905c1c9889397114a2c088cf991672))
+* scheduled persona runs and the audit log page (C5a) ([#14](https://github.com/divmora/zenith-console/issues/14)) ([b3a5c11](https://github.com/divmora/zenith-console/commit/b3a5c111107b1c418c372ff66596016417249ef5))
+* start tasks from issues through webhooks (C3) ([#12](https://github.com/divmora/zenith-console/issues/12)) ([40d4c45](https://github.com/divmora/zenith-console/commit/40d4c450f33c60b875db594746d56fc5ca06bf8b))
+* web UI for tasks, repositories and the licence (C1) ([#5](https://github.com/divmora/zenith-console/issues/5)) ([9073cc0](https://github.com/divmora/zenith-console/commit/9073cc071999b8db0a09809bb7850b13cb051f99))
+
+
+### Bug Fixes
+
+* unlimited licence limits from the portal, plus the docs site ([#17](https://github.com/divmora/zenith-console/issues/17)) ([5536b3b](https://github.com/divmora/zenith-console/commit/5536b3bcd2ed27404e31ca1f038591802054a9d4))
