@@ -2,8 +2,8 @@
 
 Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmora's autonomous coding agent. Give it a task from the UI, the API or an issue; the console runs the Zenith agent in a sandbox, shows you its plan and its work live, and opens the pull request when you approve.
 
-> **Status: early development (C1).** Sign in, add a code host and repositories, give the agent tasks, follow them
-> live and read the diff, in the web UI or the API. Opening the pull request comes next (C2). The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
+> **Status: early development (C2).** Sign in, add a code host and repositories, give the agent tasks, review its
+> plan first if you like, follow it live, read the diff and open the pull request, in the web UI or the API. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start (Docker Compose)
 
@@ -44,19 +44,31 @@ Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 
 ## Running tasks
 
-1. Put a code host token in the console's environment (for example `GITHUB_TOKEN`, read access to the repositories is
-   enough) and restart. As an admin, open **Repositories**, add the host (it names the variable; the token itself is
-   never stored) and allow repositories.
-2. **New task**: pick a repository, describe the change, optionally pick a persona or a model.
+1. Put a code host token in the console's environment (for example `GITHUB_TOKEN`) and restart. To open pull requests
+   it needs write access: on GitHub, contents and pull requests (read and write); on GitLab, the `api` and
+   `write_repository` scopes. As an admin, open **Repositories**, add the host (it names the variable; the token
+   itself is never stored) and allow repositories.
+2. **New task**: pick a repository, describe the change, optionally pick a persona or a model. Tick **Review the plan
+   first** to have the agent only read the code and propose a plan; approve it (with an optional note) or ask for a
+   new one.
 3. The task page follows the agent live (steps, tool calls, checks), then shows the result, whether zenith verified
    it, and the diff.
+4. **Open pull request** pushes the agent's branch and opens the pull request (merge request on GitLab). Unverified
+   work opens as a draft by default; a commit with lines that look like credentials needs an approver or admin to
+   confirm.
 
-The same through the API: `POST /api/v1/hosts`, `POST /api/v1/repos`, `POST /api/v1/tasks`, then
-`GET /api/v1/tasks/{id}/events` (server-sent events) and `GET /api/v1/tasks/{id}/diff`.
+The same through the API: `POST /api/v1/hosts`, `/repos` and `/tasks` (`approve_plan: true` for a plan first), then
+`GET /api/v1/tasks/{id}/events` (server-sent events), `GET /api/v1/tasks/{id}/diff`,
+`POST /api/v1/tasks/{id}/approve` or `/feedback`, and `POST /api/v1/tasks/{id}/publish`.
+
+Who decides: the task's author, or an approver or admin, approves plans and publishes. Approvers need a licence with
+`sso_rules`; without one, authors and admins do.
 
 Each task gets its own Docker volume. A short-lived container clones the repository with the host token; zenith
 then runs in a separate container without it, with all capabilities dropped and CPU, memory and process limits. The
-diff and a git bundle of the commit are kept; the sandbox is removed. Opening the pull request comes in C2.
+diff and a git bundle of the commit are kept; the sandbox is removed. A plan's checkpoint is kept too, and a new
+sandbox resumes from it. Publishing runs `zenith publish` in its own short-lived sandbox: a fresh clone of the base
+branch plus the task's commit from the bundle. It is the only zenith process that gets the token.
 
 ## How it fits with Zenith
 

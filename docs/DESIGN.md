@@ -1,6 +1,6 @@
 # Zenith Console: design
 
-Status: agreed 2026-12-13; C0 and the C1 backend built. Covers the **console repo only** (`divmora/zenith-console`, Elastic
+Status: agreed 2026-12-13; C0, C1 and C2 built. Covers the **console repo only** (`divmora/zenith-console`, Elastic
 License 2.0). The agent is [`divmora/zenith`](https://github.com/divmora/zenith) (Apache 2.0); its design is in
 that repo's `docs/DESIGN.md`.
 
@@ -105,7 +105,8 @@ than extracted into a shared module now; extract once both have settled. The con
 `pkg/protocol` and `pkg/llm` packages.
 
 **Task states:** `queued → running → awaiting_approval → queued → running → done | failed | budget_exceeded |
-cancelled`, then `published` when the PR is open. Every state change is stored with who caused it.
+cancelled | error`. Publishing is tracked beside the status (`publish_state`: running, done with the PR's URL, or
+failed and retryable), so the status keeps saying what the agent did. Every change is audited with who caused it.
 
 ## 7. Milestones
 

@@ -18,6 +18,7 @@ export default function NewTaskPage() {
   const [text, setText] = useState("");
   const [persona, setPersona] = useState("");
   const [model, setModel] = useState("");
+  const [approvePlan, setApprovePlan] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -36,7 +37,7 @@ export default function NewTaskPage() {
     setBusy(true);
     setError("");
     try {
-      const t = await post<Task>("/api/v1/tasks", { repo_id: repoID, base_branch: branch.trim(), task: text, persona, model: model.trim() });
+      const t = await post<Task>("/api/v1/tasks", { repo_id: repoID, base_branch: branch.trim(), task: text, persona, model: model.trim(), approve_plan: approvePlan });
       navigate("/tasks/" + t.id);
     } catch (err) {
       setError((err as Error).message);
@@ -116,6 +117,15 @@ export default function NewTaskPage() {
                 <Input id="model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="bedrock:<model-id>" />
               </Field>
             </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={approvePlan} onChange={(e) => setApprovePlan(e.target.checked)} />
+              <span>
+                <span className="font-medium">Review the plan first</span>
+                <span className="block text-xs text-muted-foreground">
+                  The agent only reads the code and proposes a plan; it changes nothing until you approve it or ask for changes.
+                </span>
+              </span>
+            </label>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={() => navigate(-1)}>
                 Cancel

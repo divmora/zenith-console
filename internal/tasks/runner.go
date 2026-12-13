@@ -64,6 +64,18 @@ type Runner struct {
 	wake chan struct{}
 	wg   sync.WaitGroup
 	once sync.Once
+
+	ctxMu sync.Mutex
+	ctx   context.Context // Run's context, for background work started elsewhere
+}
+
+func (r *Runner) baseCtx() context.Context {
+	r.ctxMu.Lock()
+	defer r.ctxMu.Unlock()
+	if r.ctx == nil {
+		return context.Background()
+	}
+	return r.ctx
 }
 
 func (r *Runner) init() {
@@ -126,6 +138,9 @@ func (r *Runner) Limit() int {
 // to stop.
 func (r *Runner) Run(ctx context.Context) {
 	r.init()
+	r.ctxMu.Lock()
+	r.ctx = ctx
+	r.ctxMu.Unlock()
 	r.maintain(ctx)
 	poll := time.NewTicker(r.Cfg.Poll)
 	defer poll.Stop()
@@ -166,6 +181,11 @@ func (r *Runner) claimAll(ctx context.Context) {
 
 // maintain ends tasks whose console stopped and applies history retention.
 func (r *Runner) maintain(ctx context.Context) {
+	if n, err := r.Store.FailStalePublishes(ctx, r.Now().Add(-publishTimeout-time.Minute)); err != nil {
+		r.Log.Warn("end stale publishing", "error", err)
+	} else if n > 0 {
+		r.Log.Warn("ended publishing whose console stopped", "count", n)
+	}
 	if n, err := r.Store.FailStaleTasks(ctx, r.Now().Add(-r.Cfg.StaleAfter)); err != nil {
 		r.Log.Warn("end stale tasks", "error", err)
 	} else if n > 0 {
@@ -200,11 +220,32 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		finish(store.Finish{Status: store.TaskError, Error: fmt.Sprintf(format, args...)})
 	}
 
-	job, err := r.job(parent, t)
+	target, err := r.target(parent, t)
 	if err != nil {
 		fail("%v", err)
 		return
 	}
+	// A task continuing after plan review starts from its checkpoint.
+	var checkpoint []byte
+	var cp protocol.Checkpoint
+	if t.ResumeAction != "" {
+		if checkpoint, err = r.Store.TaskCheckpoint(parent, t.ID); err != nil {
+			fail("the plan checkpoint is missing: %v", err)
+			return
+		}
+		if err := json.Unmarshal(checkpoint, &cp); err != nil || cp.BaseSHA == "" {
+			fail("the plan checkpoint is not valid")
+			return
+		}
+	}
+	// zenith numbers each invocation's events from 1; the console carries
+	// on after the events it already has.
+	seqBase, err := r.Store.LastEventSeq(parent, t.ID)
+	if err != nil {
+		fail("read events: %v", err)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(parent, r.Cfg.TaskTimeout)
 	defer cancel()
 	var mu sync.Mutex
@@ -216,10 +257,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		cancel()
 	})
 	userCancelled := func() bool { mu.Lock(); defer mu.Unlock(); return cancelledBy != "" }
-
-	log.Info("task started", "image", job.Image)
-	sb, err := r.Exec.Prepare(ctx, job)
-	if err != nil {
+	prepareFailed := func(err error) {
 		switch {
 		case userCancelled():
 			finish(store.Finish{Status: store.TaskCancelled})
@@ -228,20 +266,42 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		default:
 			fail("could not prepare the sandbox: %v", err)
 		}
+	}
+
+	log.Info("task started", "image", t.Image, "resume", t.ResumeAction)
+	sb, err := r.Exec.Prepare(ctx, target.job(t.ID, t))
+	if err != nil {
+		prepareFailed(err)
 		return
 	}
 	// Closed before the outcome is recorded, so a finished task has no
 	// sandbox left; the deferred call covers panics.
 	defer func() { _ = sb.Close(context.WithoutCancel(parent)) }()
+	if checkpoint != nil {
+		if _, err := sb.Git(ctx, "checkout", "--quiet", "--detach", cp.BaseSHA); err != nil {
+			_ = sb.Close(context.WithoutCancel(parent))
+			prepareFailed(fmt.Errorf("the plan's base commit %s is no longer on %s: %w", truncate(cp.BaseSHA, 12), t.BaseBranch, err))
+			return
+		}
+		if err := sb.WriteFile(ctx, checkpointFile, checkpoint); err != nil {
+			_ = sb.Close(context.WithoutCancel(parent))
+			prepareFailed(err)
+			return
+		}
+	}
 
 	var result json.RawMessage
-	exit, logs, runErr := sb.Run(ctx, func(line []byte) {
+	exit, logs, runErr := sb.Run(ctx, r.zenithArgs(t), r.passEnv(), func(line []byte) {
 		var h eventHead
 		if err := json.Unmarshal(line, &h); err != nil || h.Type == "" {
 			log.Debug("not a zenith event", "line", truncate(string(line), 200))
 			return
 		}
-		if err := r.Store.AddEvent(context.WithoutCancel(ctx), t.ID, store.TaskEvent{Seq: h.Seq, Type: string(h.Type), Data: line}); err != nil {
+		seq := seqBase + h.Seq
+		if seqBase > 0 {
+			line = withSeq(line, seq)
+		}
+		if err := r.Store.AddEvent(context.WithoutCancel(ctx), t.ID, store.TaskEvent{Seq: seq, Type: string(h.Type), Data: line}); err != nil {
 			log.Warn("store event", "error", err)
 		}
 		if h.Type == protocol.EventTaskFinished && len(h.Result) > 0 {
@@ -275,12 +335,36 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 			if res.CommitSHA != "" && res.BaseSHA != "" && f.Status != store.TaskCancelled {
 				r.collect(parent, log, sb, res, &f)
 			}
+			if f.Status == store.TaskAwaitingApproval {
+				rctx, rcancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
+				cpBytes, err := sb.ReadFile(rctx, checkpointFile, maxCheckpointBytes)
+				rcancel()
+				if err != nil {
+					f.Status, f.Error = store.TaskError, "could not read the plan checkpoint: "+err.Error()
+				} else {
+					f.Checkpoint = cpBytes
+				}
+			}
 		}
 	}
 	if err := sb.Close(context.WithoutCancel(parent)); err != nil {
 		log.Warn("remove sandbox", "error", err)
 	}
 	finish(f)
+}
+
+// withSeq returns the event line with its seq replaced.
+func withSeq(line []byte, seq int) []byte {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(line, &m) != nil {
+		return line
+	}
+	m["seq"] = json.RawMessage(fmt.Sprint(seq))
+	b, err := json.Marshal(m)
+	if err != nil {
+		return line
+	}
+	return b
 }
 
 // collect reads the diff and the bundle of the commit out of the sandbox.
@@ -327,59 +411,98 @@ func (r *Runner) heartbeat(ctx context.Context, id string, onCancel func()) {
 	}
 }
 
-// Sandbox paths zenith writes to besides the workspace.
-const resultPath = "/tmp/zenith-result.json"
+// Files in the sandbox's /workspace, next to the repository.
+const (
+	resultPath         = "/tmp/zenith-result.json"
+	checkpointFile     = "checkpoint.json"
+	checkpointPath     = "/workspace/" + checkpointFile
+	maxCheckpointBytes = 32 << 20
+)
 
-// job builds the sandbox job for a task.
-func (r *Runner) job(ctx context.Context, t store.Task) (executor.Job, error) {
+// target is where a task's code lives and how to reach it.
+type target struct {
+	host     store.Host
+	cloneURL string
+	token    string
+	header   string
+}
+
+func (g target) job(id string, t store.Task) executor.Job {
+	return executor.Job{ID: id, Image: t.Image, CloneURL: g.cloneURL, AuthHeader: g.header, BaseBranch: t.BaseBranch}
+}
+
+// target looks up the task's code host and its token.
+func (r *Runner) target(ctx context.Context, t store.Task) (target, error) {
 	if t.HostID == "" {
-		return executor.Job{}, errors.New("the task's repository was removed")
+		return target{}, errors.New("the task's repository was removed")
 	}
 	h, err := r.Store.GetHost(ctx, t.HostID)
 	if errors.Is(err, store.ErrNotFound) {
-		return executor.Job{}, errors.New("the task's code host was removed")
+		return target{}, errors.New("the task's code host was removed")
 	}
 	if err != nil {
-		return executor.Job{}, err
+		return target{}, err
 	}
 	token := r.Getenv(h.TokenEnv)
 	if token == "" {
-		return executor.Job{}, fmt.Errorf("the code host %q has no token: set %s for the console", h.Name, h.TokenEnv)
+		return target{}, fmt.Errorf("the code host %q has no token: set %s for the console", h.Name, h.TokenEnv)
 	}
 	user := "x-access-token"
 	if h.Platform == store.PlatformGitLab {
 		user = "oauth2"
 	}
+	return target{
+		host:     h,
+		cloneURL: strings.TrimRight(h.BaseURL, "/") + "/" + t.RepoPath + ".git",
+		token:    token,
+		header:   "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+token)),
+	}, nil
+}
+
+// passEnv is the environment zenith gets for its model.
+func (r *Runner) passEnv() map[string]string {
 	env := map[string]string{}
 	for _, n := range r.Cfg.PassEnv {
 		if v := r.Getenv(n); v != "" {
 			env[n] = v
 		}
 	}
-	model := t.Model
-	if model == "" {
-		model = r.Cfg.DefaultModel
-	}
-	args := []string{"run", "--events", "-", "--events-level", "full", "--result", resultPath,
+	return env
+}
+
+// zenithArgs are the arguments for this run of the task: a new run (with
+// a plan first when asked), or a resume after plan review.
+func (r *Runner) zenithArgs(t store.Task) []string {
+	common := []string{"--events", "-", "--events-level", "full", "--result", resultPath,
 		"--timeout", max(r.Cfg.TaskTimeout-2*time.Minute, time.Minute).String()}
+	switch t.ResumeAction {
+	case store.ResumeApprove:
+		args := append([]string{"resume", "--checkpoint", checkpointPath, "--approve"}, common...)
+		if t.ResumeText != "" {
+			args = append(args, "--note", t.ResumeText)
+		}
+		return args
+	case store.ResumeFeedback:
+		return append([]string{"resume", "--checkpoint", checkpointPath, "--feedback", t.ResumeText}, common...)
+	}
+	args := append([]string{"run"}, common...)
 	if t.Prompt != "" {
 		args = append(args, "--task", t.Prompt)
 	}
 	if t.Persona != "" {
 		args = append(args, "--persona", t.Persona)
 	}
+	model := t.Model
+	if model == "" {
+		model = r.Cfg.DefaultModel
+	}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	return executor.Job{
-		ID:         t.ID,
-		Image:      t.Image,
-		CloneURL:   strings.TrimRight(h.BaseURL, "/") + "/" + t.RepoPath + ".git",
-		AuthHeader: "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+token)),
-		BaseBranch: t.BaseBranch,
-		Args:       args,
-		Env:        env,
-	}, nil
+	if t.ApprovePlan {
+		args = append(args, "--approve-plan", "--checkpoint", checkpointPath)
+	}
+	return args
 }
 
 func lastLine(s string) string {

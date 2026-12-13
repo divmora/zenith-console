@@ -16,6 +16,7 @@ import (
 	"github.com/divmora/zenith-console/internal/config"
 	"github.com/divmora/zenith-console/internal/ee/license"
 	"github.com/divmora/zenith-console/internal/store"
+	"github.com/divmora/zenith-console/internal/tasks"
 )
 
 // Limits on what people may send.
@@ -44,6 +45,9 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/tasks/{id}/diff", s.Auth.Require(auth.RoleMember, s.taskDiff))
 	mux.HandleFunc("GET /api/v1/tasks/{id}/events", s.Auth.Require(auth.RoleMember, s.taskEvents))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.Auth.Require(auth.RoleMember, s.cancelTask))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/approve", s.Auth.Require(auth.RoleMember, s.approveTask))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/feedback", s.Auth.Require(auth.RoleMember, s.feedbackTask))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/publish", s.Auth.Require(auth.RoleMember, s.publishTask))
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -95,9 +99,15 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request, sess *store.
 		Platform string `json:"platform"`
 		Name     string `json:"name"`
 		BaseURL  string `json:"base_url"`
+		APIURL   string `json:"api_url"`
 		TokenEnv string `json:"token_env"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	in.APIURL = strings.TrimRight(strings.TrimSpace(in.APIURL), "/")
+	if in.APIURL != "" && !validAPIURL(in.APIURL) {
+		badRequest(w, "api_url must be an https:// address (leave it empty for github.com, GitHub Enterprise and GitLab at their usual paths)")
 		return
 	}
 	in.Name, in.BaseURL = strings.TrimSpace(in.Name), strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
@@ -129,7 +139,7 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request, sess *store.
 		writeJSON(w, http.StatusPaymentRequired, map[string]string{"error": (&license.Error{Feature: license.Hosts}).Error(), "feature": string(license.Hosts)})
 		return
 	}
-	h, err := s.Store.CreateHost(ctx, store.Host{Platform: in.Platform, Name: in.Name, BaseURL: in.BaseURL, TokenEnv: in.TokenEnv, CreatedBy: sess.Email})
+	h, err := s.Store.CreateHost(ctx, store.Host{Platform: in.Platform, Name: in.Name, BaseURL: in.BaseURL, APIURL: in.APIURL, TokenEnv: in.TokenEnv, CreatedBy: sess.Email})
 	if err != nil {
 		s.serverError(w, err)
 		return
@@ -216,6 +226,20 @@ func (s *Server) deleteRepo(w http.ResponseWriter, r *http.Request, sess *store.
 	}
 }
 
+// validAPIURL accepts https, and http to the loopback address (tests and
+// local fakes), as zenith publish does.
+func validAPIURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	h := u.Hostname()
+	return u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1")
+}
+
 func validBranch(b string) bool {
 	return branchRE.MatchString(b) && !strings.Contains(b, "..") && !strings.Contains(b, "//") &&
 		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".lock") && !strings.HasSuffix(b, ".")
@@ -255,11 +279,12 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, _ *store.Sess
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	var in struct {
-		RepoID     string `json:"repo_id"`
-		BaseBranch string `json:"base_branch"`
-		Task       string `json:"task"`
-		Persona    string `json:"persona"`
-		Model      string `json:"model"`
+		RepoID      string `json:"repo_id"`
+		BaseBranch  string `json:"base_branch"`
+		Task        string `json:"task"`
+		Persona     string `json:"persona"`
+		Model       string `json:"model"`
+		ApprovePlan bool   `json:"approve_plan"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -296,12 +321,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.
 		in.BaseBranch = repo.DefaultBranch
 	}
 	t, err := s.Store.CreateTask(ctx, store.Task{RepoID: repo.ID, HostID: repo.HostID, RepoPath: repo.Path, BaseBranch: in.BaseBranch,
-		Prompt: in.Task, Persona: in.Persona, Model: in.Model, CreatedBy: sess.Email})
+		Prompt: in.Task, Persona: in.Persona, Model: in.Model, ApprovePlan: in.ApprovePlan, CreatedBy: sess.Email})
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	_ = s.Store.Audit(ctx, sess.Email, "task.create", t.ID, map[string]any{"repo": repo.Path, "base_branch": t.BaseBranch, "persona": t.Persona})
+	_ = s.Store.Audit(ctx, sess.Email, "task.create", t.ID, map[string]any{"repo": repo.Path, "base_branch": t.BaseBranch, "persona": t.Persona, "approve_plan": t.ApprovePlan})
 	if s.Tasks != nil {
 		s.Tasks.Wake()
 	}
@@ -413,9 +438,12 @@ func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request, _ *store.Ses
 		b, _ := json.Marshal(t)
 		return b
 	}
+	// A "task" message goes out whenever what the page shows about the task
+	// changes: its status, plan review or publishing.
+	state := func(t store.Task) string { return t.Status + "|" + t.ResumeAction + "|" + t.PublishState }
 	send("task", "", taskJSON(t))
 	fl.Flush()
-	lastStatus := t.Status
+	lastStatus := state(t)
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
 	for {
@@ -434,15 +462,15 @@ func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request, _ *store.Ses
 		if t, err = s.Store.GetTask(ctx, id); err != nil {
 			return
 		}
-		if t.Status != lastStatus {
+		if state(t) != lastStatus {
 			send("task", "", taskJSON(t))
-			lastStatus = t.Status
+			lastStatus = state(t)
 		}
 		fl.Flush()
 		if len(events) == 500 {
 			continue
 		}
-		if store.Finished(t.Status) {
+		if store.Finished(t.Status) && t.PublishState != store.PublishRunning {
 			// The runner stores every event before it records the outcome,
 			// so nothing more will come.
 			send("end", "", []byte(`{"status":"`+t.Status+`"}`))
@@ -458,4 +486,130 @@ func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request, _ *store.Ses
 			_, _ = io.WriteString(w, ": ping\n\n")
 		}
 	}
+}
+
+// canDecide reports whether sess may approve, give feedback on or publish
+// task t: its author, or an approver or admin.
+func canDecide(sess *store.Session, t store.Task) bool {
+	return t.CreatedBy == sess.Email || auth.AtLeast(sess.Role, auth.RoleApprover)
+}
+
+// taskFor loads the task in the path and checks that sess may decide on it.
+func (s *Server) taskFor(w http.ResponseWriter, r *http.Request, sess *store.Session) (store.Task, bool) {
+	t, err := s.Store.GetTask(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "task")
+		return t, false
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return t, false
+	}
+	if !canDecide(sess, t) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the task's author, an approver or an admin can do this"})
+		return t, false
+	}
+	return t, true
+}
+
+func (s *Server) approveTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	var in struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &in) {
+		return
+	}
+	s.resume(w, r, sess, store.ResumeApprove, strings.TrimSpace(in.Note))
+}
+
+func (s *Server) feedbackTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	var in struct {
+		Feedback string `json:"feedback"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Feedback = strings.TrimSpace(in.Feedback)
+	if in.Feedback == "" {
+		badRequest(w, "say what to change in the plan")
+		return
+	}
+	s.resume(w, r, sess, store.ResumeFeedback, in.Feedback)
+}
+
+func (s *Server) resume(w http.ResponseWriter, r *http.Request, sess *store.Session, action, text string) {
+	if len(text) > maxTaskChars {
+		badRequest(w, fmt.Sprintf("keep it under %d characters", maxTaskChars))
+		return
+	}
+	t, ok := s.taskFor(w, r, sess)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	t, err := s.Store.RequestResume(ctx, t.ID, action, text, sess.Email)
+	if errors.Is(err, store.ErrConflict) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the task is not waiting for plan approval"})
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	_ = s.Store.Audit(ctx, sess.Email, "task."+action, t.ID, map[string]any{"text": text})
+	if s.Tasks != nil {
+		s.Tasks.Hub.Notify(t.ID)
+		s.Tasks.Wake()
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) publishTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	var in struct {
+		Draft        bool   `json:"draft"`
+		Title        string `json:"title"`
+		AllowSecrets bool   `json:"allow_secrets"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &in) {
+		return
+	}
+	in.Title = strings.TrimSpace(in.Title)
+	if len(in.Title) > 250 || strings.ContainsAny(in.Title, "\r\n") {
+		badRequest(w, "the title must be one line of at most 250 characters")
+		return
+	}
+	t, ok := s.taskFor(w, r, sess)
+	if !ok {
+		return
+	}
+	if s.Tasks == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "this console runs no tasks"})
+		return
+	}
+	var res struct {
+		SecretFindings []json.RawMessage `json:"secret_findings"`
+	}
+	_ = json.Unmarshal(t.Result, &res)
+	if len(res.SecretFindings) > 0 && !in.AllowSecrets {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the commit adds lines that look like credentials: check them, then publish with allow_secrets", "reason": "secrets"})
+		return
+	}
+	if in.AllowSecrets && !auth.AtLeast(sess.Role, auth.RoleApprover) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only an approver or an admin can publish lines that look like credentials"})
+		return
+	}
+	ctx := r.Context()
+	t, err := s.Store.StartPublish(ctx, t.ID, sess.Email, in.Draft)
+	if errors.Is(err, store.ErrConflict) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "only a finished task with a commit can be published, once"})
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	_ = s.Store.Audit(ctx, sess.Email, "task.publish", t.ID, map[string]any{"draft": in.Draft, "allow_secrets": in.AllowSecrets})
+	s.Tasks.Publish(t, tasks.PublishOptions{Draft: in.Draft, Title: in.Title, AllowSecrets: in.AllowSecrets, By: sess.Email})
+	s.Tasks.Hub.Notify(t.ID)
+	writeJSON(w, http.StatusAccepted, t)
 }

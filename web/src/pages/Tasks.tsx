@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { GitBranch } from "lucide-react";
+import { GitBranch, GitPullRequest } from "lucide-react";
 import { get } from "@/api";
 import { Empty, ErrorNote, PageHeader, StatusBadge } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -62,10 +62,17 @@ export default function TasksPage() {
                     <Link to={"/tasks/" + t.id} className="block truncate font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
                       {taskTitle(t)}
                     </Link>
-                    {t.branch && (
-                      <span className="mt-0.5 flex items-center gap-1 truncate font-mono text-xs text-muted-foreground">
-                        <GitBranch className="size-3" aria-hidden /> {t.branch}
+                    {t.pr_url ? (
+                      <span className="mt-0.5 flex items-center gap-1 truncate text-xs text-success">
+                        <GitPullRequest className="size-3" aria-hidden /> pull request #{t.pr_number}
+                        {t.pr_draft && " (draft)"}
                       </span>
+                    ) : (
+                      t.branch && (
+                        <span className="mt-0.5 flex items-center gap-1 truncate font-mono text-xs text-muted-foreground">
+                          <GitBranch className="size-3" aria-hidden /> {t.branch}
+                        </span>
+                      )
                     )}
                   </TableCell>
                   <TableCell className="hidden truncate font-mono text-xs md:table-cell">

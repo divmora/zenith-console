@@ -1,0 +1,239 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/divmora/zenith-console/internal/executor"
+	"github.com/divmora/zenith-console/internal/store"
+)
+
+// TestDockerPlanApprovePublish runs C2 end to end against Docker and the
+// real zenith image, with nothing leaving this machine:
+//
+//   - the code host is git's own smart-HTTP server (git http-backend) over
+//     TLS on loopback, serving a bare repository; a test image built on the
+//     zenith image trusts its certificate;
+//   - the GitHub API is a fake on loopback that records the pull request;
+//   - the model is a scripted OpenAI-compatible fake: it proposes a plan,
+//     then (after approval) writes a file and finishes.
+//
+// It checks the plan stops the task, approval resumes it from the stored
+// checkpoint in a new sandbox, and publishing pushes the commit to the
+// remote and opens the pull request. Needs Docker and git:
+// ZENITH_CONSOLE_TEST_DOCKER=1 (and optionally ZENITH_CONSOLE_TEST_IMAGE).
+func TestDockerPlanApprovePublish(t *testing.T) {
+	if os.Getenv("ZENITH_CONSOLE_TEST_DOCKER") == "" {
+		t.Skip("set ZENITH_CONSOLE_TEST_DOCKER=1 to run against Docker")
+	}
+	base := os.Getenv("ZENITH_CONSOLE_TEST_IMAGE")
+	if base == "" {
+		base = "ghcr.io/divmora/zenith:0.1.1"
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	gitRun := func(d string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = d
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// The remote: acme/demo.git with one commit on main.
+	root := filepath.Join(dir, "srv")
+	bare := filepath.Join(root, "acme", "demo.git")
+	work := filepath.Join(dir, "work")
+	gitRun(dir, "init", "--quiet", "--bare", "--initial-branch=main", bare)
+	gitRun(bare, "config", "http.receivepack", "true")
+	gitRun(dir, "init", "--quiet", "--initial-branch=main", work)
+	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("# demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(work, "add", ".")
+	gitRun(work, "commit", "--quiet", "-m", "initial")
+	gitRun(work, "push", "--quiet", bare, "main")
+	execPath, err := exec.Command("git", "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitSrv := httptest.NewUnstartedServer(&cgi.Handler{
+		Path: filepath.Join(strings.TrimSpace(string(execPath)), "git-http-backend"),
+		Env:  []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"},
+	})
+	gitSrv.Listener, _ = net.Listen("tcp", "127.0.0.1:0")
+	gitSrv.StartTLS()
+	defer gitSrv.Close()
+
+	// A test image that trusts the git server's certificate.
+	ctxDir := filepath.Join(dir, "img")
+	_ = os.MkdirAll(ctxDir, 0o755)
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: gitSrv.Certificate().Raw})
+	_ = os.WriteFile(filepath.Join(ctxDir, "test-ca.crt"), certPEM, 0o644)
+	_ = os.WriteFile(filepath.Join(ctxDir, "Dockerfile"), []byte("FROM "+base+"\nUSER root\nCOPY test-ca.crt /usr/local/share/ca-certificates/test-ca.crt\nRUN update-ca-certificates >/dev/null\nUSER 10001\n"), 0o644)
+	image := "zenith-console-e2e:" + fmt.Sprint(time.Now().UnixNano())
+	if out, err := exec.Command("docker", "build", "-q", "-t", image, ctxDir).CombinedOutput(); err != nil {
+		t.Fatalf("build test image: %v\n%s", err, out)
+	}
+	defer func() { _ = exec.Command("docker", "rmi", "-f", image).Run() }()
+
+	// The fake GitHub API.
+	var apiMu sync.Mutex
+	var created map[string]any
+	api := http.NewServeMux()
+	api.HandleFunc("GET /repos/acme/demo", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+	})
+	api.HandleFunc("GET /repos/acme/demo/branches/{b}", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) })
+	api.HandleFunc("GET /repos/acme/demo/pulls", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`[]`)) })
+	api.HandleFunc("POST /repos/acme/demo/pulls", func(w http.ResponseWriter, r *http.Request) {
+		apiMu.Lock()
+		_ = json.NewDecoder(r.Body).Decode(&created)
+		apiMu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"number":42,"html_url":"https://github.example/acme/demo/pull/42","draft":false}`))
+	})
+	apiSrv := httptest.NewServer(api)
+	defer apiSrv.Close()
+
+	// The fake model: plan, then write, then finish.
+	model := &scriptedModel{turns: []toolTurn{
+		{"propose_plan", `{"plan":"1. Add HELLO.md with a greeting.\n2. Nothing to test."}`},
+		{"write_file", `{"path":"HELLO.md","content":"hello from the plan\n"}`},
+		{"finish", `{"summary":"Added HELLO.md as planned.","success":true}`},
+	}}
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	modelSrv := &http.Server{Handler: model, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = modelSrv.Serve(ln) }()
+	defer func() { _ = modelSrv.Close() }()
+
+	st := store.NewMemory()
+	h, _ := st.CreateHost(ctx, store.Host{Platform: store.PlatformGitHub, Name: "local", BaseURL: gitSrv.URL, APIURL: apiSrv.URL, TokenEnv: "GH_TOKEN"})
+	repo, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/demo", DefaultBranch: "main"})
+	vars := map[string]string{"GH_TOKEN": "local-test-token-123", "OPENAI_COMPATIBLE_BASE_URL": "http://" + ln.Addr().String() + "/v1", "OPENAI_COMPATIBLE_API_KEY": "model-key-456"}
+	r := &Runner{Store: st, Exec: &executor.Docker{Network: "host", CPUs: "1", Memory: "1g", PIDs: 512}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		Getenv: func(k string) string { return vars[k] },
+		Cfg: Config{Image: image, DefaultModel: "openai-compatible:fake", PassEnv: []string{"OPENAI_COMPATIBLE_BASE_URL", "OPENAI_COMPATIBLE_API_KEY"},
+			TaskTimeout: 10 * time.Minute, Poll: 200 * time.Millisecond}}
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { r.Run(rctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	wait := func(id string, ok func(store.Task) bool) store.Task {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Minute)
+		for {
+			got, _ := st.GetTask(ctx, id)
+			if ok(got) {
+				return got
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("task stuck: %+v", got)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+
+	tk, _ := st.CreateTask(ctx, store.Task{RepoID: repo.ID, HostID: h.ID, RepoPath: repo.Path, BaseBranch: "main", Prompt: "Add HELLO.md", ApprovePlan: true, CreatedBy: "dev"})
+	r.Wake()
+	got := wait(tk.ID, func(x store.Task) bool { return store.Finished(x.Status) })
+	if got.Status != store.TaskAwaitingApproval || !got.HasCheckpoint {
+		t.Fatalf("after planning: %s %q", got.Status, got.Error)
+	}
+	var res struct {
+		Plan string `json:"plan"`
+	}
+	_ = json.Unmarshal(got.Result, &res)
+	if !strings.Contains(res.Plan, "HELLO.md") {
+		t.Errorf("plan = %q", res.Plan)
+	}
+
+	if _, err := st.RequestResume(ctx, tk.ID, store.ResumeApprove, "", "lead"); err != nil {
+		t.Fatal(err)
+	}
+	r.Wake()
+	got = wait(tk.ID, func(x store.Task) bool { return store.Finished(x.Status) })
+	if got.Status != store.TaskDone || got.CommitSHA == "" || !got.HasBundle {
+		t.Fatalf("after approval: %s %q", got.Status, got.Error)
+	}
+	diff, _ := st.TaskDiff(ctx, tk.ID)
+	if !strings.Contains(diff, "+hello from the plan") {
+		t.Errorf("diff = %q", diff)
+	}
+	evs, _ := st.ListEvents(ctx, tk.ID, 0, 1000)
+	for i, e := range evs {
+		if e.Seq != i+1 {
+			t.Fatalf("event %d has seq %d: the second run's events must follow the first's", i, e.Seq)
+		}
+		if strings.Contains(string(e.Data), "local-test-token-123") || strings.Contains(string(e.Data), "model-key-456") {
+			t.Errorf("event %d carries a secret", e.Seq)
+		}
+	}
+
+	started, err := st.StartPublish(ctx, tk.ID, "dev", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Publish(started, PublishOptions{By: "dev", Title: "Add HELLO.md"})
+	got = wait(tk.ID, func(x store.Task) bool { return x.PublishState != store.PublishRunning })
+	if got.PublishState != store.PublishDone || got.PRNumber != 42 {
+		t.Fatalf("publish: %s %q", got.PublishState, got.PublishError)
+	}
+	apiMu.Lock()
+	if created["head"] != got.Branch || created["base"] != "main" || created["title"] != "Add HELLO.md" {
+		t.Errorf("pull request = %v", created)
+	}
+	apiMu.Unlock()
+	out, err := exec.Command("git", "--git-dir", bare, "rev-parse", "refs/heads/"+got.Branch).Output()
+	if err != nil || strings.TrimSpace(string(out)) != got.CommitSHA {
+		t.Errorf("remote branch %s = %q, want %s (%v)", got.Branch, out, got.CommitSHA, err)
+	}
+	if out, _ := exec.Command("docker", "volume", "ls", "-q", "--filter", "label=zenith-console.task").Output(); strings.Contains(string(out), tk.ID) {
+		t.Errorf("volumes left: %s", out)
+	}
+}
+
+type toolTurn struct{ name, args string }
+
+// scriptedModel answers each chat call with the next tool call (streamed).
+type scriptedModel struct {
+	mu    sync.Mutex
+	turns []toolTurn
+	n     int
+}
+
+func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	turn := m.turns[min(m.n, len(m.turns)-1)]
+	m.n++
+	n := m.n
+	m.mu.Unlock()
+	w.Header().Set("Content-Type", "text/event-stream")
+	chunk := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+	}
+	chunk(map[string]any{"id": "c", "object": "chat.completion.chunk", "choices": []any{map[string]any{"index": 0,
+		"delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", n),
+			"type": "function", "function": map[string]any{"name": turn.name, "arguments": turn.args}}}}, "finish_reason": nil}}})
+	chunk(map[string]any{"id": "c", "object": "chat.completion.chunk", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
+	chunk(map[string]any{"id": "c", "object": "chat.completion.chunk", "choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}})
+	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+}

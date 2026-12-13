@@ -8,6 +8,8 @@ import {
   FileCode2,
   GitBranch,
   GitCommit,
+  GitPullRequest,
+  Loader2,
   Minimize2,
   ShieldAlert,
   Terminal,
@@ -20,6 +22,8 @@ import { DiffView } from "@/components/DiffView";
 import { Prose } from "@/components/Prose";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { duration, shortSHA, tokens, when } from "@/format";
 import type { Check, Result, Task, ZenithEvent } from "@/types";
@@ -41,16 +45,24 @@ export default function TaskPage() {
   };
   const [cancelling, setCancelling] = useState(false);
 
+  // streamKey reopens the event stream after an action that makes the task
+  // run again (approve, feedback, publish); lastSeq keeps it from replaying.
+  const [streamKey, setStreamKey] = useState(0);
+  const lastSeq = useRef(0);
   useEffect(() => {
     setEvents([]);
+    lastSeq.current = 0;
+  }, [id]);
+  useEffect(() => {
     get<Task>("/api/v1/tasks/" + id)
       .then(setTask)
       .catch((e) => setError(e.message));
     // The stream replays stored events, follows new ones, and reconnects
     // on its own (sending Last-Event-ID) after a dropped connection.
-    const es = new EventSource(`/api/v1/tasks/${id}/events`);
+    const es = new EventSource(`/api/v1/tasks/${id}/events?after=${lastSeq.current}`);
     es.onmessage = (m) => {
       const ev = JSON.parse(m.data) as ZenithEvent;
+      lastSeq.current = Math.max(lastSeq.current, ev.seq);
       setEvents((prev) => (prev.length > 0 && prev[prev.length - 1].seq >= ev.seq ? prev : [...prev, ev]));
     };
     es.addEventListener("task", (m) => {
@@ -64,7 +76,7 @@ export default function TaskPage() {
         .catch((e) => setError(e.message));
     });
     return () => es.close();
-  }, [id]);
+  }, [id, streamKey]);
 
   const usage = useMemo(() => {
     for (let i = events.length - 1; i >= 0; i--) if (events[i].usage) return events[i].usage;
@@ -74,6 +86,7 @@ export default function TaskPage() {
   if (!task) return <ErrorNote error={error} />;
   const running = !finishedStatuses.has(task.status);
   const canCancel = running && !task.cancel_requested && (task.created_by === me.email || me.role === "admin");
+  const canDecide = task.created_by === me.email || me.role !== "member";
 
   async function cancel() {
     if (!confirm("Stop this task? The agent's work so far is discarded.")) return;
@@ -128,7 +141,19 @@ export default function TaskPage() {
       </div>
       <ErrorNote error={error} />
       {task.error && !task.result && <ErrorNote error={task.error} />}
-      {task.result && <ResultCard result={task.result} />}
+      {task.status === "awaiting_approval" && task.result?.plan && (
+        <PlanCard task={task} canDecide={canDecide} onDone={(t) => (setTask(t), setStreamKey((k) => k + 1))} onError={setError} />
+      )}
+      {task.resume_action && running && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          {task.resume_action === "approve" ? "Plan approved" : "Feedback sent"}
+          {task.resumed_by && ` by ${task.resumed_by}`}: the agent continues from its plan.
+        </p>
+      )}
+      {task.status === "done" && task.commit_sha && (
+        <PublishCard task={task} canDecide={canDecide} privileged={me.role !== "member"} onStarted={(t) => (setTask(t), setStreamKey((k) => k + 1))} />
+      )}
+      {task.result && task.status !== "awaiting_approval" && <ResultCard result={task.result} />}
       {task.task && task.task.includes("\n") && (
         <details className="mb-6 rounded-lg border bg-card px-4 py-3 text-sm">
           <summary className="cursor-pointer font-medium">Full task</summary>
@@ -145,6 +170,129 @@ export default function TaskPage() {
       </div>
       {tab === "activity" ? <Timeline events={events} running={running} /> : <Changes task={task} />}
     </>
+  );
+}
+
+function PlanCard({ task, canDecide, onDone, onError }: { task: Task; canDecide: boolean; onDone: (t: Task) => void; onError: (e: string) => void }) {
+  const [note, setNote] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function act(path: string, body: unknown) {
+    setBusy(true);
+    try {
+      onDone(await post<Task>(`/api/v1/tasks/${task.id}/${path}`, body));
+      setNote("");
+      setFeedback("");
+    } catch (e) {
+      onError((e as Error).message);
+    }
+    setBusy(false);
+  }
+  return (
+    <Card className="mb-6 border-warning/40">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <FileCode2 className="size-4 text-warning" /> The agent proposes a plan
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4 text-sm">
+        <Prose text={task.result!.plan!} />
+        {canDecide ? (
+          <div className="grid gap-4 border-t pt-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Optional: small corrections on top of the plan" />
+              <Button disabled={busy} onClick={() => act("approve", { note })}>
+                <CheckCircle2 /> Approve and implement
+              </Button>
+            </div>
+            <div className="space-y-2">
+              <Textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={2} placeholder="What should the plan do differently?" />
+              <Button variant="outline" disabled={busy || !feedback.trim()} onClick={() => act("feedback", { feedback })}>
+                Ask for a new plan
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">Waiting for {task.created_by} or an approver to review it.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function PublishCard({ task, canDecide, privileged, onStarted }: { task: Task; canDecide: boolean; privileged: boolean; onStarted: (t: Task) => void }) {
+  const [draft, setDraft] = useState(task.result?.verified === false);
+  const [title, setTitle] = useState("");
+  const [allowSecrets, setAllowSecrets] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const secrets = (task.result?.secret_findings?.length ?? 0) > 0;
+
+  if (task.publish_state === "done" && task.pr_url) {
+    return (
+      <div className="mb-6 flex flex-wrap items-center gap-2 rounded-lg border border-success/40 bg-success-soft px-4 py-3 text-sm">
+        <GitPullRequest className="size-4 text-success" />
+        <a href={task.pr_url} target="_blank" rel="noreferrer noopener" className="font-medium text-success hover:underline">
+          Pull request #{task.pr_number}
+        </a>
+        {task.pr_draft && <span className="rounded-full border px-2 py-0.5 text-xs">draft</span>}
+        <span className="text-muted-foreground">opened by {task.published_by}</span>
+      </div>
+    );
+  }
+  if (task.publish_state === "running") {
+    return (
+      <div className="mb-6 flex items-center gap-2 rounded-lg border px-4 py-3 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" /> Pushing the branch and opening the pull request…
+      </div>
+    );
+  }
+  if (!canDecide) return null;
+  async function publish() {
+    setBusy(true);
+    setError("");
+    try {
+      onStarted(await post<Task>(`/api/v1/tasks/${task.id}/publish`, { draft, title: title.trim(), allow_secrets: allowSecrets }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  }
+  return (
+    <Card className="mb-6">
+      <CardContent className="space-y-3 text-sm">
+        {task.publish_state === "failed" && <ErrorNote error={"Opening the pull request failed: " + task.publish_error} />}
+        <ErrorNote error={error} />
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-64 flex-1 space-y-1.5">
+            <label htmlFor="pr-title" className="text-sm font-medium">
+              Pull request title
+            </label>
+            <Input id="pr-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Leave empty to use the task" maxLength={250} />
+          </div>
+          <label className="flex h-9 items-center gap-2">
+            <input type="checkbox" className="size-4 accent-primary" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
+            Draft
+          </label>
+          <Button onClick={publish} disabled={busy || (secrets && !allowSecrets)}>
+            <GitPullRequest /> Open pull request
+          </Button>
+        </div>
+        {task.result?.verified === false && <p className="text-xs text-muted-foreground">zenith could not verify this change, so it opens as a draft unless you untick it.</p>}
+        {secrets &&
+          (privileged ? (
+            <label className="flex items-center gap-2 text-destructive">
+              <input type="checkbox" className="size-4" checked={allowSecrets} onChange={(e) => setAllowSecrets(e.target.checked)} />
+              I checked the lines that look like credentials; publish anyway.
+            </label>
+          ) : (
+            <p className="text-destructive">The commit adds lines that look like credentials: an approver or admin has to check them before it can be published.</p>
+          ))}
+        <p className="text-xs text-muted-foreground">
+          Pushes <code>{task.branch}</code> and opens a pull request against <code>{task.base_branch}</code> with the code host's token. The agent is not involved.
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -377,7 +525,7 @@ function EventItem({ event: e, result }: { event: ZenithEvent; result?: ZenithEv
     case "task_finished":
       return (
         <Row icon={<CheckCircle2 className="size-4" />}>
-          <span className="text-muted-foreground">Finished: {e.result?.status ?? "unknown"}.</span>
+          <span className="text-muted-foreground">{FINISHED[e.result?.status ?? ""] ?? `Finished: ${e.result?.status ?? "unknown"}.`}</span>
         </Row>
       );
     default:
@@ -385,6 +533,14 @@ function EventItem({ event: e, result }: { event: ZenithEvent; result?: ZenithEv
       return null;
   }
 }
+
+const FINISHED: Record<string, string> = {
+  done: "Finished.",
+  failed: "Stopped: the agent could not complete the task.",
+  budget_exceeded: "Stopped: a step, token or time limit was reached.",
+  awaiting_approval: "Stopped for plan review.",
+  usage_error: "Stopped: zenith could not start the task.",
+};
 
 function toolSummary(name: string, input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;

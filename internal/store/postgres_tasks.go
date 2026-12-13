@@ -23,19 +23,19 @@ func isFK(err error) bool {
 
 func (p *Postgres) CreateHost(ctx context.Context, h Host) (Host, error) {
 	h.ID, h.CreatedAt = uuid.NewString(), p.ts()
-	_, err := p.pool.Exec(ctx, `INSERT INTO hosts (id, platform, name, base_url, token_env, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		h.ID, h.Platform, h.Name, h.BaseURL, h.TokenEnv, h.CreatedBy, h.CreatedAt)
+	_, err := p.pool.Exec(ctx, `INSERT INTO hosts (id, platform, name, base_url, api_url, token_env, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		h.ID, h.Platform, h.Name, h.BaseURL, h.APIURL, h.TokenEnv, h.CreatedBy, h.CreatedAt)
 	if err != nil {
 		return Host{}, fmt.Errorf("store: create host: %w", err)
 	}
 	return h, nil
 }
 
-const hostCols = `id::text, platform, name, base_url, token_env, created_by, created_at`
+const hostCols = `id::text, platform, name, base_url, api_url, token_env, created_by, created_at`
 
 func scanHost(row pgx.Row) (Host, error) {
 	var h Host
-	err := row.Scan(&h.ID, &h.Platform, &h.Name, &h.BaseURL, &h.TokenEnv, &h.CreatedBy, &h.CreatedAt)
+	err := row.Scan(&h.ID, &h.Platform, &h.Name, &h.BaseURL, &h.APIURL, &h.TokenEnv, &h.CreatedBy, &h.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Host{}, ErrNotFound
 	}
@@ -152,9 +152,9 @@ func (p *Postgres) DeleteRepo(ctx context.Context, id string) error {
 
 func (p *Postgres) CreateTask(ctx context.Context, t Task) (Task, error) {
 	t.ID, t.CreatedAt, t.Status = uuid.NewString(), p.ts(), TaskQueued
-	_, err := p.pool.Exec(ctx, `INSERT INTO tasks (id, repo_id, host_id, repo_path, base_branch, prompt, persona, model, status, created_by, created_at)
-		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		t.ID, t.RepoID, t.HostID, t.RepoPath, t.BaseBranch, t.Prompt, t.Persona, t.Model, t.Status, t.CreatedBy, t.CreatedAt)
+	_, err := p.pool.Exec(ctx, `INSERT INTO tasks (id, repo_id, host_id, repo_path, base_branch, prompt, persona, model, status, created_by, created_at, approve_plan)
+		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		t.ID, t.RepoID, t.HostID, t.RepoPath, t.BaseBranch, t.Prompt, t.Persona, t.Model, t.Status, t.CreatedBy, t.CreatedAt, t.ApprovePlan)
 	if err != nil {
 		return Task{}, fmt.Errorf("store: create task: %w", err)
 	}
@@ -163,14 +163,18 @@ func (p *Postgres) CreateTask(ctx context.Context, t Task) (Task, error) {
 
 const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text, ''), repo_path, base_branch, prompt, persona, model,
 	status, exit_code, error, created_by, created_at, started_at, finished_at, heartbeat_at, runner, cancel_requested, cancelled_by,
-	image, result::text, branch, commit_sha, diff_truncated, diff IS NOT NULL, bundle IS NOT NULL`
+	image, result::text, branch, commit_sha, diff_truncated, diff IS NOT NULL, bundle IS NOT NULL,
+	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
+	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at`
 
 func scanTask(row pgx.Row) (Task, error) {
 	var t Task
 	var result *string
 	err := row.Scan(&t.ID, &t.RepoID, &t.HostID, &t.RepoPath, &t.BaseBranch, &t.Prompt, &t.Persona, &t.Model,
 		&t.Status, &t.ExitCode, &t.Error, &t.CreatedBy, &t.CreatedAt, &t.StartedAt, &t.FinishedAt, &t.HeartbeatAt, &t.Runner,
-		&t.CancelRequested, &t.CancelledBy, &t.Image, &result, &t.Branch, &t.CommitSHA, &t.DiffTruncated, &t.HasDiff, &t.HasBundle)
+		&t.CancelRequested, &t.CancelledBy, &t.Image, &result, &t.Branch, &t.CommitSHA, &t.DiffTruncated, &t.HasDiff, &t.HasBundle,
+		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
+		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -277,9 +281,18 @@ func (p *Postgres) FinishTask(ctx context.Context, id string, f Finish) error {
 	if len(f.Bundle) > 0 {
 		bundle = f.Bundle
 	}
+	var checkpoint []byte
+	if f.Checkpoint != nil {
+		checkpoint = f.Checkpoint
+	}
+	// The checkpoint is replaced when a new one comes, kept otherwise
+	// (an infrastructure failure may be retried), and dropped once done.
 	tag, err := p.pool.Exec(ctx, `UPDATE tasks SET status = $2, exit_code = $3, error = $4, result = $5::json, branch = $6, commit_sha = $7,
-		diff = $8, diff_truncated = $9, bundle = $10, finished_at = $11 WHERE id = $1`,
-		id, f.Status, f.ExitCode, f.Error, result, f.Branch, f.CommitSHA, diff, f.DiffTruncated, bundle, p.ts())
+		diff = $8, diff_truncated = $9, bundle = $10, finished_at = $11,
+		checkpoint = CASE WHEN $2 = 'done' THEN NULL WHEN $12::bytea IS NOT NULL THEN $12::bytea ELSE checkpoint END,
+		resume_action = '', resume_text = ''
+		WHERE id = $1`,
+		id, f.Status, f.ExitCode, f.Error, result, f.Branch, f.CommitSHA, diff, f.DiffTruncated, bundle, p.ts(), checkpoint)
 	if err != nil {
 		return fmt.Errorf("store: finish task: %w", err)
 	}
@@ -350,4 +363,83 @@ func (p *Postgres) ListEvents(ctx context.Context, taskID string, after, limit i
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+func (p *Postgres) taskBytes(ctx context.Context, id, col string) ([]byte, error) {
+	if uuid.Validate(id) != nil {
+		return nil, ErrNotFound
+	}
+	var b []byte
+	err := p.pool.QueryRow(ctx, `SELECT `+col+` FROM tasks WHERE id = $1`, id).Scan(&b)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && b == nil {
+		return nil, ErrNotFound
+	}
+	return b, err
+}
+
+func (p *Postgres) TaskBundle(ctx context.Context, id string) ([]byte, error) {
+	return p.taskBytes(ctx, id, "bundle")
+}
+
+func (p *Postgres) TaskCheckpoint(ctx context.Context, id string) ([]byte, error) {
+	return p.taskBytes(ctx, id, "checkpoint")
+}
+
+func (p *Postgres) RequestResume(ctx context.Context, id, action, text, by string) (Task, error) {
+	if uuid.Validate(id) != nil {
+		return Task{}, ErrNotFound
+	}
+	t, err := scanTask(p.pool.QueryRow(ctx, `UPDATE tasks SET status = 'queued', resume_action = $2, resume_text = $3, resumed_by = $4,
+		exit_code = NULL, error = '', finished_at = NULL, cancel_requested = false, cancelled_by = ''
+		WHERE id = $1 AND status = 'awaiting_approval' AND checkpoint IS NOT NULL RETURNING `+taskCols, id, action, text, by))
+	if errors.Is(err, ErrNotFound) {
+		if _, gerr := p.GetTask(ctx, id); gerr != nil {
+			return Task{}, gerr
+		}
+		return Task{}, ErrConflict
+	}
+	return t, err
+}
+
+func (p *Postgres) StartPublish(ctx context.Context, id, by string, draft bool) (Task, error) {
+	if uuid.Validate(id) != nil {
+		return Task{}, ErrNotFound
+	}
+	t, err := scanTask(p.pool.QueryRow(ctx, `UPDATE tasks SET publish_state = 'running', publish_error = '', publish_started_at = $3,
+		published_by = $2, pr_draft = $4
+		WHERE id = $1 AND status = 'done' AND commit_sha <> '' AND bundle IS NOT NULL AND publish_state NOT IN ('running', 'done')
+		RETURNING `+taskCols, id, by, p.ts(), draft))
+	if errors.Is(err, ErrNotFound) {
+		if _, gerr := p.GetTask(ctx, id); gerr != nil {
+			return Task{}, gerr
+		}
+		return Task{}, ErrConflict
+	}
+	return t, err
+}
+
+func (p *Postgres) FinishPublish(ctx context.Context, id string, o PublishOutcome) error {
+	var err error
+	if o.Error != "" {
+		_, err = p.pool.Exec(ctx, `UPDATE tasks SET publish_state = 'failed', publish_error = $2 WHERE id = $1`, id, o.Error)
+	} else {
+		_, err = p.pool.Exec(ctx, `UPDATE tasks SET publish_state = 'done', publish_error = '', pr_url = $2, pr_number = $3, pr_draft = $4,
+			published_at = $5 WHERE id = $1`, id, o.URL, o.Number, o.Draft, p.ts())
+	}
+	return err
+}
+
+func (p *Postgres) FailStalePublishes(ctx context.Context, before time.Time) (int, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE tasks SET publish_state = 'failed', publish_error = 'the console publishing this task stopped'
+		WHERE publish_state = 'running' AND publish_started_at < $1`, before.UTC())
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+func (p *Postgres) LastEventSeq(ctx context.Context, taskID string) (int, error) {
+	var n int
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(max(seq), 0) FROM task_events WHERE task_id = $1`, taskID).Scan(&n)
+	return n, err
 }

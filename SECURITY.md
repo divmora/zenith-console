@@ -24,5 +24,9 @@ Security fixes go into the latest minor release. Upgrade to it to get them; olde
   clone step has it), all capabilities dropped, no-new-privileges, CPU, memory and process limits. It has network
   access, and until the model proxy arrives (C4) it can read the model credentials in `ZENITH_CONSOLE_SANDBOX_PASS_ENV`:
   give those the least access you can (for example a Bedrock-only IAM role with short-lived keys).
-- **Code host tokens**: read access is enough until publishing arrives (C2). The console reads them from its
-  environment by name and never stores them.
+- **Code host tokens**: the console reads them from its environment by name and never stores them. They need write
+  access to open pull requests. Only the clone containers and the publish step (`zenith publish`, in its own sandbox,
+  after the agent has finished) get them; the agent's sandbox never does. Consider a token per console limited to the
+  repositories you allow.
+- **Plan checkpoints** hold the agent's conversation while a plan waits for review (tool outputs included), in the
+  database. zenith redacts the secrets it recognises in results and events; treat the database as holding code.

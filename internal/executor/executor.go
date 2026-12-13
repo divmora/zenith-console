@@ -1,15 +1,18 @@
 // Package executor runs zenith for one task in a sandbox.
 //
-// A sandbox lives for one task: Prepare clones the repository into it
-// (the only step that sees the code host token), Run starts `zenith run`
-// with no host credentials and streams its events, Diff and Bundle read
-// the result back out, and Close removes everything.
+// A sandbox lives for one step of a task: Prepare clones the repository
+// into it (the clone sees the code host token), WriteFile and Git set it up
+// (a checkpoint, a bundle, a checkout), Run starts zenith and streams what
+// it writes, ReadFile, Diff and Bundle read results back out, and Close
+// removes everything. The agent's sandbox never gets the host token; the
+// publish sandbox passes it to `zenith publish` only.
 package executor
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -21,11 +24,6 @@ type Job struct {
 	CloneURL   string // https://host/owner/name.git
 	AuthHeader string // "Authorization: Basic ..." for the clone; "" for public repositories
 	BaseBranch string
-	// Args are zenith's arguments ("run", ...).
-	Args []string
-	// Env is passed to zenith (model credentials). Values never appear in
-	// a command line.
-	Env map[string]string
 }
 
 // Executor creates sandboxes.
@@ -35,12 +33,20 @@ type Executor interface {
 	Prepare(ctx context.Context, job Job) (Sandbox, error)
 }
 
-// Sandbox is one task's isolated workspace.
+// Sandbox is one task's isolated workspace. The repository is at
+// Workspace; files written with WriteFile sit next to it in /workspace.
 type Sandbox interface {
-	// Run runs zenith and calls onLine with each line it writes to
-	// stdout (one JSON event per line). It returns zenith's exit code and
-	// the end of its stderr.
-	Run(ctx context.Context, onLine func([]byte)) (exitCode int, logs string, err error)
+	// WriteFile writes /workspace/<name> (outside the repository).
+	WriteFile(ctx context.Context, name string, data []byte) error
+	// ReadFile reads /workspace/<name>, failing beyond max bytes.
+	ReadFile(ctx context.Context, name string, max int) ([]byte, error)
+	// Git runs git in the repository without network access and returns
+	// its output.
+	Git(ctx context.Context, args ...string) (string, error)
+	// Run runs zenith with args and env (values never appear in a command
+	// line) and calls onLine with each line it writes to stdout. It
+	// returns zenith's exit code and the end of its stderr.
+	Run(ctx context.Context, args []string, env map[string]string, onLine func([]byte)) (exitCode int, logs string, err error)
 	// Diff returns `git diff base..commit`, cut at max bytes.
 	Diff(ctx context.Context, base, commit string, max int) (diff string, truncated bool, err error)
 	// Bundle returns a git bundle of branch with base excluded, or an
@@ -105,6 +111,16 @@ func redact(s string, secrets ...string) string {
 		}
 	}
 	return s
+}
+
+var fileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// SafeName reports whether name can be a file in /workspace.
+func SafeName(name string) error {
+	if !fileName.MatchString(name) || name == "repo" {
+		return fmt.Errorf("executor: unsafe file name %q", name)
+	}
+	return nil
 }
 
 // safeRef reports whether s can be passed to git as a ref or SHA without

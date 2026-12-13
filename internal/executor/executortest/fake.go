@@ -3,12 +3,14 @@ package executortest
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"sync"
 
 	"github.com/divmora/zenith-console/internal/executor"
 )
 
-// Script is what one fake run does.
+// Script is what one fake sandbox does.
 type Script struct {
 	// PrepareErr fails Prepare (for example a clone error).
 	PrepareErr error
@@ -24,6 +26,20 @@ type Script struct {
 	Started chan struct{}
 	Diff    string
 	Bundle  []byte
+	// Files can be read with ReadFile (for example checkpoint.json).
+	Files  map[string][]byte
+	GitErr error
+}
+
+// Call is one zenith invocation.
+type Call struct {
+	JobID string
+	Args  []string
+	Env   map[string]string
+	// Written are the files written before the call.
+	Written map[string][]byte
+	// Git are the git commands run before the call.
+	Git [][]string
 }
 
 // Fake runs Scripts. Script picks the script for a job; it defaults to
@@ -34,6 +50,7 @@ type Fake struct {
 
 	mu     sync.Mutex
 	Jobs   []executor.Job
+	Calls  []Call
 	Closed int
 }
 
@@ -52,7 +69,7 @@ func (f *Fake) Prepare(_ context.Context, job executor.Job) (executor.Sandbox, e
 	if s.PrepareErr != nil {
 		return nil, s.PrepareErr
 	}
-	return &sandbox{f: f, s: s}, nil
+	return &sandbox{f: f, s: s, job: job, written: map[string][]byte{}}, nil
 }
 
 // JobsSeen returns the jobs prepared so far.
@@ -60,6 +77,13 @@ func (f *Fake) JobsSeen() []executor.Job {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]executor.Job(nil), f.Jobs...)
+}
+
+// CallsSeen returns the zenith invocations so far.
+func (f *Fake) CallsSeen() []Call {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Call(nil), f.Calls...)
 }
 
 // ClosedCount returns how many sandboxes were closed.
@@ -70,12 +94,42 @@ func (f *Fake) ClosedCount() int {
 }
 
 type sandbox struct {
-	f      *Fake
-	s      Script
-	closed bool
+	f       *Fake
+	s       Script
+	job     executor.Job
+	written map[string][]byte
+	git     [][]string
+	closed  bool
 }
 
-func (s *sandbox) Run(ctx context.Context, onLine func([]byte)) (int, string, error) {
+func (s *sandbox) WriteFile(_ context.Context, name string, data []byte) error {
+	if err := executor.SafeName(name); err != nil {
+		return err
+	}
+	s.written[name] = append([]byte(nil), data...)
+	return nil
+}
+
+func (s *sandbox) ReadFile(_ context.Context, name string, limit int) ([]byte, error) {
+	b, ok := s.s.Files[name]
+	if !ok {
+		return nil, errors.New("no such file " + name)
+	}
+	if len(b) > limit {
+		return nil, executor.ErrTooLarge
+	}
+	return b, nil
+}
+
+func (s *sandbox) Git(_ context.Context, args ...string) (string, error) {
+	s.git = append(s.git, args)
+	return "", s.s.GitErr
+}
+
+func (s *sandbox) Run(ctx context.Context, args []string, env map[string]string, onLine func([]byte)) (int, string, error) {
+	s.f.mu.Lock()
+	s.f.Calls = append(s.f.Calls, Call{JobID: s.job.ID, Args: args, Env: maps.Clone(env), Written: maps.Clone(s.written), Git: s.git})
+	s.f.mu.Unlock()
 	if s.s.Started != nil {
 		close(s.s.Started)
 	}
