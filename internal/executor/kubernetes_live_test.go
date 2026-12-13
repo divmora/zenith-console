@@ -22,7 +22,7 @@ import (
 //
 //	ZENITH_CONSOLE_TEST_KUBECONFIG=<path>        (never your usual kubeconfig)
 //	ZENITH_CONSOLE_TEST_KUBE_HOST_IP=<ip>        (this machine, as pods reach it)
-//	ZENITH_CONSOLE_TEST_IMAGE=ghcr.io/divmora/zenith:0.1.1 (loaded into the cluster)
+//	ZENITH_CONSOLE_TEST_IMAGE=ghcr.io/divmora/zenith:0.3.0 (loaded into the cluster)
 func TestKubernetesRunsZenith(t *testing.T) {
 	kubeconfig, hostIP := os.Getenv("ZENITH_CONSOLE_TEST_KUBECONFIG"), os.Getenv("ZENITH_CONSOLE_TEST_KUBE_HOST_IP")
 	if kubeconfig == "" || hostIP == "" {
@@ -30,7 +30,7 @@ func TestKubernetesRunsZenith(t *testing.T) {
 	}
 	image := os.Getenv("ZENITH_CONSOLE_TEST_IMAGE")
 	if image == "" {
-		image = "ghcr.io/divmora/zenith:0.1.1"
+		image = "ghcr.io/divmora/zenith:0.3.0"
 	}
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {

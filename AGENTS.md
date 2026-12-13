@@ -19,7 +19,7 @@ internal/ee/license/  Divmora licence keys (license-go DIV1): paid features + li
                       licensetest/ issues keys signed by a throwaway key for tests
 internal/server/      routes: health, /api/v1 (hosts, repos, tasks, SSE events, diff), the embedded web UI (ui/,
                       built from web/; only ui/.keep is committed)
-web/                  the web UI: React 18 + Vite + Tailwind 4, shadcn-style components (no Radix portals: the
+web/                  the web UI: React 19 + Vite + Tailwind 4, shadcn-style components (no Radix portals: the
                       CSP allows no inline styles), pnpm; `make web` builds it into internal/server/ui
 internal/tasks/       the runner: claims queued tasks within the concurrency limit, heartbeats, cancel,
                       stale-task recovery, history retention; Hub wakes event streams

@@ -2,9 +2,8 @@
 
 # The web UI (web/) is built here and embedded by the Go build below. pnpm is
 # the release web/package.json pins in packageManager (Node 25 and later no
-# longer ship Corepack); pnpm-workspace.yaml allows esbuild's install script
-# and nothing else.
-FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS web
+# longer ship Corepack); pnpm-workspace.yaml allows no install scripts.
+FROM --platform=$BUILDPLATFORM node:26-trixie-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN npm install -g --no-audit --no-fund --allow-scripts=pnpm "$(node -p "require('./package.json').packageManager")" \
@@ -12,7 +11,7 @@ RUN npm install -g --no-audit --no-fund --allow-scripts=pnpm "$(node -p "require
 COPY web/ ./
 RUN pnpm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS builder
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=0.0.0-dev
@@ -29,7 +28,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
 # daemon whose socket is mounted in (see docker-compose.yml).
 FROM docker:29-cli AS dockercli
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 ARG VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="zenith-console" \
       org.opencontainers.image.description="Zenith Console: self-hosted control plane for the Zenith coding agent" \
