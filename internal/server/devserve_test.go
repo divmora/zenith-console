@@ -55,6 +55,29 @@ func TestDevServe(t *testing.T) {
 
 	var kindMu sync.Mutex
 	kinds := map[string]string{}
+	// Thirty days of history for the Metrics page.
+	for d := 30; d >= 1; d-- {
+		day := time.Now().UTC().AddDate(0, 0, -d).Truncate(24 * time.Hour).Add(9 * time.Hour)
+		n := 2 + (d*7)%5
+		for i := range n {
+			start := day.Add(time.Duration(i) * 47 * time.Minute)
+			st.SetClock(func() time.Time { return start })
+			tk, _ := st.CreateTask(ctx, store.Task{RepoID: api.ID, HostID: h.ID, RepoPath: api.Path, BaseBranch: "main", Prompt: "history", CreatedBy: "asha@example.com"})
+			_, _ = st.ClaimTask(ctx, "seed", "img", 0)
+			end := start.Add(time.Duration(3+(i*5+d)%14) * time.Minute)
+			st.SetClock(func() time.Time { return end })
+			status := []string{store.TaskDone, store.TaskDone, store.TaskFailed, store.TaskDone, store.TaskAwaitingApproval, store.TaskDone, store.TaskCancelled}[(i+d)%7]
+			code := 0
+			in := int64(20000 + (i*13+d*7)%9*6000)
+			_ = st.FinishTask(ctx, tk.ID, store.Finish{Status: status, ExitCode: &code, CommitSHA: "c", Bundle: []byte("b"),
+				Usage: &store.TaskUsage{InputTokens: in, OutputTokens: in / 20, CostUSD: float64(in)*0.45/1e6 + float64(in/20)*1.8/1e6}})
+			if status == store.TaskDone && (i+d)%3 == 0 {
+				_, _ = st.StartPublish(ctx, tk.ID, "asha@example.com", false)
+				_ = st.FinishPublish(ctx, tk.ID, store.PublishOutcome{URL: "https://github.com/acme/payments-api/pull/1", Number: 1})
+			}
+		}
+	}
+	st.SetClock(time.Now)
 	fake := &executortest.Fake{Script: func(j executor.Job) executortest.Script {
 		kindMu.Lock()
 		defer kindMu.Unlock()

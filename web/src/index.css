@@ -6,6 +6,11 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+  /* Charts: one validated series hue per mode (dataviz validator, both
+     surfaces), hairline grid and axis one step off the surface. */
+  --chart-1: #564cd3;
+  --chart-grid: #e7e7e7;
+  --chart-axis: #c2c2c2;
   --radius: 0.625rem;
   --background: oklch(0.985 0.002 286);
   --foreground: oklch(0.21 0.01 286);
@@ -34,6 +39,9 @@
 }
 
 .dark {
+  --chart-1: #8682f0;
+  --chart-grid: #303030;
+  --chart-axis: #474747;
   --background: oklch(0.17 0.006 286);
   --foreground: oklch(0.95 0.004 286);
   --card: oklch(0.205 0.008 286);

@@ -48,6 +48,9 @@ func (r *Runner) Publish(t store.Task, o PublishOptions) {
 			_ = r.Store.Audit(context.WithoutCancel(ctx), o.By, "task.published", t.ID, map[string]any{"url": res.URL, "draft": res.Draft})
 			r.NotifyIssue(t, "published")
 		}
+		if r.Observer != nil {
+			r.Observer.Published(res.Error == "")
+		}
 		r.Hub.Notify(t.ID)
 		r.Log.Info("publish finished", "task", t.ID, "url", res.URL, "error", res.Error)
 	}()

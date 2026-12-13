@@ -124,7 +124,9 @@ func serve(log *slog.Logger) error {
 	}
 	log.Info("sandbox", "executor", exec.Name(), "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv)
 	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv,
-		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel, Models: runner.Models}
+		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel, Models: runner.Models,
+		Metrics: server.NewMetrics(db, lic), MetricsToken: cfg.MetricsToken}
+	runner.Observer = srv.Metrics
 	go sweepSessions(ctx, db, log)
 	runnerDone := make(chan struct{})
 	go func() { runner.Run(ctx); close(runnerDone) }()

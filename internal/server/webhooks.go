@@ -82,12 +82,14 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 	switch h.Platform {
 	case store.PlatformGitHub:
 		if !validGitHubSignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
+			s.Metrics.webhook(h.Platform, "rejected")
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "bad signature"})
 			return
 		}
 		event, delivery = r.Header.Get("X-GitHub-Event"), r.Header.Get("X-GitHub-Delivery")
 	case store.PlatformGitLab:
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Gitlab-Token")), []byte(secret)) != 1 {
+			s.Metrics.webhook(h.Platform, "rejected")
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "bad token"})
 			return
 		}
@@ -104,6 +106,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !fresh {
+			s.Metrics.webhook(h.Platform, "duplicate")
 			writeJSON(w, http.StatusOK, map[string]string{"status": "already handled"})
 			return
 		}
@@ -120,6 +123,7 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tr == nil {
+		s.Metrics.webhook(h.Platform, "ignored")
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
 		return
 	}
@@ -374,6 +378,7 @@ func (s *Server) startFromIssue(w http.ResponseWriter, r *http.Request, h store.
 	if s.Tasks != nil {
 		s.Tasks.Wake() // the runner comments on the issue when it starts the task
 	}
+	s.Metrics.webhook(h.Platform, "task")
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "task created", "task": t.ID})
 }
 

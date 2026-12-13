@@ -581,3 +581,66 @@ func (m *Memory) UsageByRepo(_ context.Context, since time.Time) ([]RepoUsage, e
 	})
 	return out, nil
 }
+
+func (m *Memory) DailyStats(_ context.Context, since time.Time) ([]DayStat, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	by := map[time.Time]*DayStat{}
+	secs := map[time.Time]float64{}
+	ran := map[time.Time]int{}
+	for _, t := range m.finishedSince(since) {
+		y, mo, d := t.FinishedAt.UTC().Date()
+		day := time.Date(y, mo, d, 0, 0, 0, 0, time.UTC)
+		s := by[day]
+		if s == nil {
+			s = &DayStat{Day: day}
+			by[day] = s
+		}
+		addDay(s, t.Task)
+		if t.StartedAt != nil {
+			secs[day] += t.FinishedAt.Sub(*t.StartedAt).Seconds()
+			ran[day]++
+		}
+	}
+	out := []DayStat{}
+	for day, s := range by {
+		if ran[day] > 0 {
+			s.AvgSeconds = secs[day] / float64(ran[day])
+		}
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Day.Before(out[j].Day) })
+	return out, nil
+}
+
+func addDay(s *DayStat, t Task) {
+	s.Tasks++
+	switch t.Status {
+	case TaskDone:
+		s.Done++
+	case TaskCancelled:
+		s.Cancelled++
+	case TaskAwaitingApproval:
+		s.Plans++
+	default:
+		s.Failed++
+	}
+	if t.PublishState == PublishDone {
+		s.Published++
+	}
+	s.InputTokens += t.InputTokens
+	s.OutputTokens += t.OutputTokens
+	s.CostUSD += t.CostUSD
+}
+
+func (m *Memory) CountTasks(context.Context) (map[string]int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	out := map[string]int{}
+	for _, t := range m.tasks {
+		out[t.Status]++
+	}
+	return out, nil
+}

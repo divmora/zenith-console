@@ -58,6 +58,9 @@ type Server struct {
 	Hosts *hosts.Client
 	// Models holds the model profiles (built over Store when nil).
 	Models *models.Service
+	// Metrics are served at /metrics with MetricsToken (nil or "" = off).
+	Metrics      *Metrics
+	MetricsToken string
 }
 
 // Handler returns the HTTP handler for all routes.
@@ -79,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /webhooks/{id}", s.webhook)
 	s.registerModels(mux)
 	s.registerSchedules(mux)
+	s.registerMetrics(mux)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such API"})
 	})

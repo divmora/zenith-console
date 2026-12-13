@@ -642,3 +642,11 @@ func (s *Server) publishTask(w http.ResponseWriter, r *http.Request, sess *store
 	s.Tasks.Hub.Notify(t.ID)
 	writeJSON(w, http.StatusAccepted, t)
 }
+
+func atoiRange(v string, lo, hi int) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf("out of range")
+	}
+	return n, nil
+}

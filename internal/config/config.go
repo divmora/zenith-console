@@ -43,6 +43,8 @@ type Config struct {
 	Sandbox Sandbox
 	// TriggerLabel starts a task when added to an issue.
 	TriggerLabel string
+	// MetricsToken is the bearer token for /metrics ("" = off).
+	MetricsToken string
 }
 
 // Kube configures the Kubernetes executor.
@@ -136,6 +138,7 @@ func Load(getenv func(string) string) (*Config, error) {
 		LicenseKey:   get("LICENSE_KEY"),
 		SessionTTL:   DefaultSessionTTL,
 		TriggerLabel: firstNonEmpty(get("TRIGGER_LABEL"), "zenith"),
+		MetricsToken: get("METRICS_TOKEN"),
 		Sandbox: Sandbox{
 			Docker:       firstNonEmpty(get("DOCKER"), "docker"),
 			Image:        firstNonEmpty(get("ZENITH_IMAGE"), DefaultImage),
@@ -216,6 +219,9 @@ func Load(getenv func(string) string) (*Config, error) {
 				*dst = n
 			}
 		}
+	}
+	if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
+		errs = append(errs, errors.New(Prefix+"METRICS_TOKEN must be at least 16 characters"))
 	}
 	if c.Sandbox.Executor != "docker" && c.Sandbox.Executor != "kubernetes" {
 		errs = append(errs, fmt.Errorf("%sEXECUTOR must be docker or kubernetes, got %q", Prefix, c.Sandbox.Executor))

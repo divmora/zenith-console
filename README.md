@@ -46,6 +46,7 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_KUBE_EPHEMERAL_STORAGE` | | Workspace and disk per sandbox, default `10Gi`. `SANDBOX_CPUS` and `SANDBOX_MEMORY` set CPU and memory. |
 | `ZENITH_CONSOLE_KUBE_NODE_SELECTOR` | | `key=value,...` for sandbox pods. |
 | `ZENITH_CONSOLE_TRIGGER_LABEL` | | Issue label that starts a task, default `zenith`. |
+| `ZENITH_CONSOLE_METRICS_TOKEN` | | Bearer token for `/metrics` (16+ characters); unset, `/metrics` is off. Needs the `metrics` feature. |
 
 Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 
@@ -89,6 +90,16 @@ Docker container: one container from the zenith image that only waits, with the 
 storage limits. The console runs each step (clone, git, zenith) through the exec API and gives secrets (the clone
 token, model keys) on the exec's stdin, so they appear neither in the pod spec nor in the API server's audit log.
 `deploy/kubernetes/sandboxes.yaml` has the namespace, RBAC and a no-ingress NetworkPolicy.
+
+### Metrics (paid)
+
+With the `metrics` feature, the **Metrics** page charts finished tasks per day (done and not finished, tokens, cost,
+run time) over 7, 30 or 90 days, and history is kept beyond the free core's 30 days. Set
+`ZENITH_CONSOLE_METRICS_TOKEN` (16+ characters) and Prometheus can scrape `/metrics` with it as a bearer token:
+`zenith_console_task_runs_total{status}`, `..._task_run_duration_seconds`, `..._model_tokens_total{direction}`,
+`..._model_cost_usd_total`, `..._publishes_total{outcome}`, `..._schedule_runs_total{outcome}`,
+`..._webhooks_total{platform,outcome}`, `..._tasks{status}` (queued, running, waiting on a plan) and the licence
+state. Labels never name repositories or people.
 
 ### Schedules and the audit log (paid)
 

@@ -28,6 +28,7 @@ Milestones from [docs/DESIGN.md](docs/DESIGN.md#7-milestones). Remove items once
 - [x] **C5b Kubernetes executor** (paid): a pod per task step running the same steps through exec, secrets on the
   exec's stdin, restricted pod security, RBAC and a no-ingress NetworkPolicy in `deploy/kubernetes`.
 - [ ] A Helm chart for the console itself.
-- [ ] **C5c Metrics**: Prometheus `/metrics`, long history (licence retention), a metrics page.
+- [x] **C5c Metrics** (paid): Prometheus `/metrics` with a bearer token, a Metrics page (daily charts, table view),
+  long history through the licence's retention.
 - [ ] **Later**: a model proxy (pass-through per provider, Bedrock re-signed) so model keys never enter sandboxes.
 - [ ] **C6 Release**: license-portal product entry, Zoho items, docs site, image.
