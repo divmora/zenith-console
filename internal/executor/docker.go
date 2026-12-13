@@ -32,6 +32,9 @@ type Docker struct {
 	CPUs    string
 	Memory  string
 	PIDs    int
+	// ExtraEnv is added to the clone and zenith containers (for example a
+	// private CA for git: GIT_SSL_CAINFO). Never secrets.
+	ExtraEnv map[string]string
 }
 
 // Name is the executor's name.
@@ -99,6 +102,9 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 		return nil, &RunError{Step: "create volume", Message: lastLine(string(out))}
 	}
 	env := map[string]string{"GIT_TERMINAL_PROMPT": "0"}
+	for k, v := range d.ExtraEnv {
+		env[k] = v
+	}
 	n := 0
 	setGit := func(k, v string) {
 		env["GIT_CONFIG_KEY_"+strconv.Itoa(n)], env["GIT_CONFIG_VALUE_"+strconv.Itoa(n)] = k, v
@@ -128,8 +134,15 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 }
 
 // Run runs zenith in the sandbox.
-func (s *dockerSandbox) Run(ctx context.Context, onLine func([]byte)) (int, string, error) {
+func (s *dockerSandbox) Run(ctx context.Context, zargs []string, zenv map[string]string, onLine func([]byte)) (int, string, error) {
 	d := s.d
+	env := map[string]string{}
+	for k, v := range d.ExtraEnv {
+		env[k] = v
+	}
+	for k, v := range zenv {
+		env[k] = v
+	}
 	args := []string{"run", "--rm", "--name", s.name, "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
 		"-v", s.volume + ":/workspace", "-w", Workspace, "--label", "zenith-console.task=" + s.job.ID}
 	if d.Network != "" {
@@ -144,13 +157,13 @@ func (s *dockerSandbox) Run(ctx context.Context, onLine func([]byte)) (int, stri
 	if d.PIDs > 0 {
 		args = append(args, "--pids-limit", strconv.Itoa(d.PIDs))
 	}
-	args = append(args, envFlags(s.job.Env)...)
+	args = append(args, envFlags(env)...)
 	args = append(args, s.job.Image)
-	args = append(args, s.job.Args...)
+	args = append(args, zargs...)
 
 	// The docker client is not tied to ctx: killing it would leave the
 	// container running. On cancel the container is removed instead.
-	cmd := d.cmd(context.WithoutCancel(ctx), s.job.Env, args...)
+	cmd := d.cmd(context.WithoutCancel(ctx), env, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0, "", err
@@ -197,21 +210,66 @@ func (s *dockerSandbox) Run(ctx context.Context, onLine func([]byte)) (int, stri
 	return 0, logs, nil
 }
 
-// git runs git in a short-lived container on the volume.
-func (s *dockerSandbox) git(ctx context.Context, w io.Writer, args ...string) error {
+// tool runs a command in a short-lived container on the volume, without
+// network access.
+func (s *dockerSandbox) tool(ctx context.Context, in io.Reader, w io.Writer, step, entrypoint string, args ...string) error {
 	full := []string{"run", "--rm", "--network", "none", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-		"-v", s.volume + ":/workspace", "-w", Workspace, "--entrypoint", "git", s.job.Image}
+		"-v", s.volume + ":/workspace", "-w", Workspace, "--entrypoint", entrypoint}
+	if in != nil {
+		full = append(full, "-i")
+	}
+	full = append(full, s.job.Image)
 	full = append(full, args...)
 	c := s.d.cmd(ctx, nil, full...)
 	errBuf := newTail(4 << 10)
-	c.Stdout, c.Stderr = w, errBuf
+	c.Stdin, c.Stdout, c.Stderr = in, w, errBuf
 	if err := c.Run(); err != nil {
 		if errors.Is(err, errLimit) {
 			return err
 		}
-		return &RunError{Step: "git " + args[0], Message: lastLine(errBuf.String())}
+		return &RunError{Step: step, Message: lastLine(errBuf.String())}
 	}
 	return nil
+}
+
+func (s *dockerSandbox) git(ctx context.Context, w io.Writer, args ...string) error {
+	return s.tool(ctx, nil, w, "git "+args[0], "git", args...)
+}
+
+// Git runs git in the repository.
+func (s *dockerSandbox) Git(ctx context.Context, args ...string) (string, error) {
+	for _, a := range args {
+		if strings.HasPrefix(a, "--upload-pack") || strings.HasPrefix(a, "--exec") || strings.HasPrefix(a, "-c") {
+			return "", fmt.Errorf("executor: git option %q is not allowed", a)
+		}
+	}
+	w := &limitWriter{n: 1 << 20}
+	err := s.git(ctx, w, args...)
+	return w.buf.String(), err
+}
+
+// WriteFile writes /workspace/<name>.
+func (s *dockerSandbox) WriteFile(ctx context.Context, name string, data []byte) error {
+	if err := SafeName(name); err != nil {
+		return err
+	}
+	return s.tool(ctx, bytes.NewReader(data), io.Discard, "write "+name, "sh", "-c", `cat > "/workspace/$0"`, name)
+}
+
+// ReadFile reads /workspace/<name>.
+func (s *dockerSandbox) ReadFile(ctx context.Context, name string, limit int) ([]byte, error) {
+	if err := SafeName(name); err != nil {
+		return nil, err
+	}
+	w := &limitWriter{n: limit, failAt: true}
+	err := s.tool(ctx, nil, w, "read "+name, "cat", "/workspace/"+name)
+	if w.truncated || errors.Is(err, errLimit) {
+		return nil, fmt.Errorf("%w: %s over %d bytes", ErrTooLarge, name, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return w.buf.Bytes(), nil
 }
 
 var errLimit = errors.New("output limit reached")

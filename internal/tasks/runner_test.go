@@ -133,10 +133,11 @@ func TestTaskRunsToDone(t *testing.T) {
 	if j.CloneURL != "https://github.com/divmora/demo.git" || j.AuthHeader != wantHeader || j.BaseBranch != "main" || j.Image != "zenith:test" {
 		t.Errorf("job = %+v", j)
 	}
-	if len(j.Env) != 1 || j.Env["AWS_REGION"] != "us-east-1" {
-		t.Errorf("env = %v (unset variables must not be passed, the token never)", j.Env)
+	call := e.fake.CallsSeen()[0]
+	if len(call.Env) != 1 || call.Env["AWS_REGION"] != "us-east-1" {
+		t.Errorf("env = %v (unset variables must not be passed, the token never)", call.Env)
 	}
-	args := strings.Join(j.Args, " ")
+	args := strings.Join(call.Args, " ")
 	for _, want := range []string{"run ", "--events - ", "--task Add a README", "--model bedrock:m1", "--result /tmp/zenith-result.json"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args %q lack %q", args, want)
@@ -159,7 +160,7 @@ func TestAgentFailure(t *testing.T) {
 	if got.Status != store.TaskFailed || got.Error != "the agent gave up" || *got.ExitCode != 30 || got.HasDiff {
 		t.Errorf("task = %+v", got)
 	}
-	args := strings.Join(e.fake.JobsSeen()[0].Args, " ")
+	args := strings.Join(e.fake.CallsSeen()[0].Args, " ")
 	if !strings.Contains(args, "--persona sentinel") || strings.Contains(args, "--task") || !strings.Contains(args, "--model anthropic:claude") {
 		t.Errorf("args = %q", args)
 	}

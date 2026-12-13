@@ -6,7 +6,7 @@ licence keys, and ELv2 forbids circumventing them. The agent it drives,
 [`zenith`](https://github.com/divmora/zenith), is Apache 2.0: never copy console code into the agent repo,
 and never put agent logic (prompts, tools, verification) in the console.
 
-The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C1** (C2, publishing, is next).
+The plan is [docs/DESIGN.md](docs/DESIGN.md). Milestone status: **C2** (C3, triggers from issues and webhooks, is next).
 
 ## Layout
 
@@ -43,9 +43,14 @@ internal/store/       Store interface, Memory (tests), Postgres (pgx) with embed
 - **UI:** no inline scripts or styles; the CSP is `script-src 'self'; style-src 'self'`. Agent text is rendered by
   `web/src/components/Prose.tsx` as React elements, never as HTML.
 - **Audit:** actions are always recorded; viewing the log needs the `audit` feature.
-- **Tokens never reach the agent:** only the clone container gets the code host token (as git environment
-  config, never in `.git/config`); zenith's container gets only `SANDBOX_PASS_ENV`. Values travel through the
-  docker client's environment, never its arguments.
+- **Tokens never reach the agent:** only clone containers get the code host token (as git environment config, never
+  in `.git/config`); the agent's zenith container gets only `SANDBOX_PASS_ENV`. Publishing is a separate sandbox
+  (`<task>-publish`) where `zenith publish` gets the token as `ZENITH_GITHUB_TOKEN`/`ZENITH_GITLAB_TOKEN`, after the
+  agent finished. Values travel through the docker client's environment, never its arguments.
+- **Plan review:** `run --approve-plan --checkpoint /workspace/checkpoint.json`; on exit 10 the runner reads the
+  checkpoint out and stores it. Approve/feedback queues the task again; the next sandbox checks out the checkpoint's
+  base commit, writes the checkpoint back and runs `zenith resume`. zenith numbers events from 1 per invocation: the
+  runner adds the stored maximum (`LastEventSeq`) and rewrites `seq` in the event too.
 - **The console reads zenith, it doesn't reimplement it:** tasks run `zenith run --events -`; the console stores each
   event line as zenith wrote it and takes the outcome from the `task_finished` event's result
   (`github.com/divmora/zenith/pkg/protocol`).
@@ -56,7 +61,9 @@ internal/store/       Store interface, Memory (tests), Postgres (pgx) with embed
 ```bash
 make test       # go test -race ./...
 make test-db    # plus PostgreSQL store tests in Docker
-ZENITH_CONSOLE_TEST_DOCKER=1 go test ./internal/executor/   # the real zenith image, a public repo, a fake model
+ZENITH_CONSOLE_TEST_DOCKER=1 go test ./internal/executor/ ./internal/tasks/
+                # the real zenith image with a fake model: a public repo (executor), and plan → approve →
+                # publish against a local HTTPS git server and a fake GitHub API (tasks)
 make lint       # golangci-lint v2, as in CI
 make build
 make web        # rebuild the UI after changing web/

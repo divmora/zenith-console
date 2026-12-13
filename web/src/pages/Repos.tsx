@@ -47,8 +47,8 @@ export default function ReposPage() {
         <CardHeader>
           <CardTitle className="text-base">Code hosts</CardTitle>
           <CardDescription>
-            The token stays in the console's environment: a host names the variable that holds it. Read access is enough
-            for now.
+            The token stays in the console's environment: a host names the variable that holds it. Only the clone and the
+            step that opens the pull request use it; the agent never sees it.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -160,6 +160,7 @@ function AddHost({ onAdd }: { onAdd: (body: Record<string, string>) => Promise<b
   const [name, setName] = useState("GitHub");
   const [baseURL, setBaseURL] = useState("https://github.com");
   const [tokenEnv, setTokenEnv] = useState("GITHUB_TOKEN");
+  const [apiURL, setAPIURL] = useState("");
   function pick(p: string) {
     setPlatform(p);
     if (p === "github") {
@@ -174,7 +175,7 @@ function AddHost({ onAdd }: { onAdd: (body: Record<string, string>) => Promise<b
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    await onAdd({ platform, name: name.trim(), base_url: baseURL.trim(), token_env: tokenEnv.trim() });
+    await onAdd({ platform, name: name.trim(), base_url: baseURL.trim(), api_url: apiURL.trim(), token_env: tokenEnv.trim() });
   }
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-md border p-3 sm:grid-cols-[auto_1fr_1.4fr_1fr_auto] sm:items-end">
@@ -194,6 +195,19 @@ function AddHost({ onAdd }: { onAdd: (body: Record<string, string>) => Promise<b
         <Input id="h-env" value={tokenEnv} onChange={(e) => setTokenEnv(e.target.value)} required className="font-mono" />
       </Field>
       <Button type="submit">Add host</Button>
+      <div className="sm:col-span-5">
+        <Field
+          label="API address (optional)"
+          htmlFor="h-api"
+          hint="Only when the API isn't at the usual place: api.github.com, <host>/api/v3 for GitHub Enterprise, <host>/api/v4 for GitLab."
+        >
+          <Input id="h-api" value={apiURL} onChange={(e) => setAPIURL(e.target.value)} placeholder="https://…" className="font-mono" />
+        </Field>
+      </div>
+      <p className="text-xs text-muted-foreground sm:col-span-5">
+        To open pull requests the token needs write access: on GitHub contents and pull requests (read and write), on GitLab the
+        api and write_repository scopes.
+      </p>
     </form>
   );
 }

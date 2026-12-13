@@ -22,7 +22,8 @@ type Host struct {
 	ID        string    `json:"id"`
 	Platform  string    `json:"platform"`
 	Name      string    `json:"name"`
-	BaseURL   string    `json:"base_url"` // web URL, e.g. https://github.com
+	BaseURL   string    `json:"base_url"`          // web URL, e.g. https://github.com
+	APIURL    string    `json:"api_url,omitempty"` // API base when zenith can't derive it from BaseURL
 	TokenEnv  string    `json:"token_env"`
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
@@ -65,6 +66,8 @@ type Task struct {
 	Prompt     string `json:"task"`
 	Persona    string `json:"persona,omitempty"`
 	Model      string `json:"model,omitempty"`
+	// ApprovePlan: the agent proposes a plan first and waits for approval.
+	ApprovePlan bool `json:"approve_plan,omitempty"`
 
 	Status          string     `json:"status"`
 	ExitCode        *int       `json:"exit_code,omitempty"`
@@ -85,6 +88,47 @@ type Task struct {
 	DiffTruncated bool            `json:"diff_truncated,omitempty"`
 	HasDiff       bool            `json:"has_diff"`
 	HasBundle     bool            `json:"has_bundle"`
+	HasCheckpoint bool            `json:"has_checkpoint"`
+
+	// ResumeAction is set while a task waits to continue after plan
+	// review: "approve" (ResumeText is the note) or "feedback".
+	ResumeAction string `json:"resume_action,omitempty"`
+	ResumeText   string `json:"resume_text,omitempty"`
+	ResumedBy    string `json:"resumed_by,omitempty"`
+
+	// Publishing: PublishState is "", "running", "done" or "failed".
+	PublishState     string     `json:"publish_state,omitempty"`
+	PublishError     string     `json:"publish_error,omitempty"`
+	PublishStartedAt *time.Time `json:"-"`
+	PRURL            string     `json:"pr_url,omitempty"`
+	PRNumber         int        `json:"pr_number,omitempty"`
+	PRDraft          bool       `json:"pr_draft,omitempty"`
+	PublishedBy      string     `json:"published_by,omitempty"`
+	PublishedAt      *time.Time `json:"published_at,omitempty"`
+}
+
+// Resume actions.
+const (
+	ResumeApprove  = "approve"
+	ResumeFeedback = "feedback"
+)
+
+// Publish states.
+const (
+	PublishRunning = "running"
+	PublishDone    = "done"
+	PublishFailed  = "failed"
+)
+
+// ErrConflict is returned when a task is not in the state an action needs.
+var ErrConflict = errors.New("store: conflict")
+
+// PublishOutcome is what publishing produced.
+type PublishOutcome struct {
+	URL    string
+	Number int
+	Draft  bool
+	Error  string // set when publishing failed
 }
 
 // Finish is what a finished run records.
@@ -98,6 +142,9 @@ type Finish struct {
 	Diff          string
 	DiffTruncated bool
 	Bundle        []byte
+	// Checkpoint is zenith's plan checkpoint (awaiting_approval); it
+	// replaces the stored one. Nil keeps it.
+	Checkpoint []byte
 }
 
 // TaskEvent is one zenith event, as zenith wrote it.
@@ -146,9 +193,27 @@ type TaskStore interface {
 	DeleteTasksBefore(ctx context.Context, t time.Time) (int, error)
 	// TaskDiff returns the stored diff.
 	TaskDiff(ctx context.Context, id string) (string, error)
+	// TaskBundle returns the stored git bundle.
+	TaskBundle(ctx context.Context, id string) ([]byte, error)
+	// TaskCheckpoint returns the stored plan checkpoint.
+	TaskCheckpoint(ctx context.Context, id string) ([]byte, error)
+	// RequestResume queues a task awaiting plan approval to continue with
+	// action ("approve" or "feedback") and text. ErrConflict when the task
+	// is not awaiting approval.
+	RequestResume(ctx context.Context, id, action, text, by string) (Task, error)
+	// StartPublish marks a finished task as publishing. ErrConflict when it
+	// is already publishing or published, or has no commit to publish.
+	StartPublish(ctx context.Context, id, by string, draft bool) (Task, error)
+	// FinishPublish records the outcome of publishing.
+	FinishPublish(ctx context.Context, id string, o PublishOutcome) error
+	// FailStalePublishes ends publishing that started before t (its
+	// console stopped) and says how many.
+	FailStalePublishes(ctx context.Context, before time.Time) (int, error)
 
 	// AddEvent stores an event; a repeated seq is ignored.
 	AddEvent(ctx context.Context, taskID string, e TaskEvent) error
 	// ListEvents returns up to limit events with seq > after, in order.
 	ListEvents(ctx context.Context, taskID string, after, limit int) ([]TaskEvent, error)
+	// LastEventSeq returns the highest stored seq (0 when none).
+	LastEventSeq(ctx context.Context, taskID string) (int, error)
 }

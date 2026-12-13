@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,7 +51,16 @@ func TestDevServe(t *testing.T) {
 	api, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/payments-api", DefaultBranch: "main", CreatedBy: "asha@example.com"})
 	web, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/storefront", DefaultBranch: "develop", CreatedBy: "asha@example.com"})
 
-	fake := &executortest.Fake{Script: func(j executor.Job) executortest.Script { return scripts[taskKind(j)] }}
+	var kindMu sync.Mutex
+	kinds := map[string]string{}
+	fake := &executortest.Fake{Script: func(j executor.Job) executortest.Script {
+		kindMu.Lock()
+		defer kindMu.Unlock()
+		if strings.HasSuffix(j.ID, "-publish") {
+			return executortest.Script{Lines: [][]byte{[]byte(`{"url":"https://github.com/acme/payments-api/pull/128","number":128,"draft":false}`)}}
+		}
+		return scripts[kinds[j.ID]]
+	}}
 	runner := &tasks.Runner{Store: st, Exec: fake, Lic: lic, Log: log, Getenv: func(k string) string { return vars[k] },
 		Cfg: tasks.Config{Image: "ghcr.io/divmora/zenith:0.1.1", MaxConcurrency: 1, TaskTimeout: time.Hour, Poll: 200 * time.Millisecond}}
 	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }}
@@ -59,7 +69,11 @@ func TestDevServe(t *testing.T) {
 	go runner.Run(rctx)
 
 	add := func(r store.Repo, by, prompt, persona string) store.Task {
-		tk, _ := st.CreateTask(ctx, store.Task{RepoID: r.ID, HostID: r.HostID, RepoPath: r.Path, BaseBranch: r.DefaultBranch, Prompt: prompt, Persona: persona, CreatedBy: by})
+		kind, _, _ := strings.Cut(prompt, ":")
+		tk, _ := st.CreateTask(ctx, store.Task{RepoID: r.ID, HostID: r.HostID, RepoPath: r.Path, BaseBranch: r.DefaultBranch, Prompt: prompt, Persona: persona, CreatedBy: by, ApprovePlan: kind == "plan"})
+		kindMu.Lock()
+		kinds[tk.ID] = kind
+		kindMu.Unlock()
 		runner.Wake()
 		for {
 			got, _ := st.GetTask(ctx, tk.ID)
@@ -71,6 +85,8 @@ func TestDevServe(t *testing.T) {
 	}
 	add(web, "ravi@example.com", "fail: Upgrade the checkout page to the new payment widget", "")
 	add(api, "asha@example.com", "done: Add a /healthz endpoint that returns 200 and the build version.\nCover it with a test.", "")
+	planTask := add(web, "ravi@example.com", "plan: Move the cart totals into a pure function and cover it with tests", "")
+	_ = planTask
 	add(api, "asha@example.com", "run: Review the webhook handlers for missing signature checks", "sentinel")
 	_, _ = st.CreateTask(ctx, store.Task{RepoID: web.ID, HostID: web.HostID, RepoPath: web.Path, BaseBranch: "develop", Prompt: "Write tests for the cart totals", CreatedBy: "ravi@example.com"})
 
@@ -80,16 +96,6 @@ func TestDevServe(t *testing.T) {
 	}
 	fmt.Fprintf(os.Stderr, "\nconsole on http://%s/auth/login\n\n", addr)
 	_ = (&http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
-}
-
-func taskKind(j executor.Job) string {
-	for i, a := range j.Args {
-		if a == "--task" && i+1 < len(j.Args) {
-			k, _, _ := strings.Cut(j.Args[i+1], ":")
-			return k
-		}
-	}
-	return "run"
 }
 
 func devEvent(seq int, typ string, extra map[string]any) []byte {
@@ -145,6 +151,19 @@ index 9f2c1aa..c41d0e2 100644
 `
 
 var scripts = map[string]executortest.Script{
+	"plan": {
+		Lines: [][]byte{
+			devEvent(1, "task_started", map[string]any{"model": "bedrock:qwen.qwen3-coder-next"}),
+			devEvent(2, "tool_call", tool("p1", "grep", map[string]any{"pattern": "total", "path": "src/cart"})),
+			devEvent(3, "tool_result", toolOut("p1", "grep", "src/cart/Cart.tsx:42:  const total = items.reduce(...)", false, 30)),
+			devEvent(4, "plan_proposed", map[string]any{"text": "plan"}),
+			devEvent(5, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "awaiting_approval", "task": "Move the cart totals", "model": "bedrock:qwen.qwen3-coder-next",
+				"plan":  "1. Add `src/cart/totals.ts` with `cartTotals(items, coupon)`, a pure function returning subtotal, discount, tax and total.\n2. Use it in `Cart.tsx` and `Checkout.tsx` instead of the inline `reduce`.\n3. Add `totals.test.ts`: empty cart, coupon over the subtotal, tax rounding.\n\nVerify with `pnpm test`. Assumes tax stays at 18% as in `config.ts`.",
+				"steps": 3, "usage": map[string]any{"input_tokens": 15200, "output_tokens": 900, "model_calls": 3}, "limits": map[string]any{}}}),
+		},
+		ExitCode: 10,
+		Files:    map[string][]byte{"checkpoint.json": []byte(`{"v":1,"base_sha":"1a2b3c4","plan":"..."}`)},
+	},
 	"done": {
 		Lines: [][]byte{
 			devEvent(1, "task_started", map[string]any{"model": "bedrock:qwen.qwen3-coder-next"}),
@@ -163,10 +182,10 @@ var scripts = map[string]executortest.Script{
 			devEvent(14, "committed", map[string]any{"commit": map[string]any{"sha": "8c41f0e2a9", "branch": "zenith/add-healthz-3f9a1c", "files": []string{"internal/http/health.go", "internal/http/router.go"}}}),
 			devEvent(15, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "done", "task": "Add a /healthz endpoint", "model": "bedrock:qwen.qwen3-coder-next",
 				"summary": "Added `GET /healthz`, which returns `{\"status\":\"ok\",\"version\":...}` for load balancer checks, and removed the unused `/ping` route.\n\nVerified with `go test ./...` (all packages pass).",
-				"branch": "zenith/add-healthz-3f9a1c", "base_sha": "1a2b3c4", "commit_sha": "8c41f0e2a9", "files": []string{"internal/http/health.go", "internal/http/router.go"}, "verified": true,
-				"checks": []any{map[string]any{"command": "go test ./...", "stage": "final", "round": 1, "passed": true, "exit_code": 0, "duration_ms": 9410}},
+				"branch":  "zenith/add-healthz-3f9a1c", "base_sha": "1a2b3c4", "commit_sha": "8c41f0e2a9", "files": []string{"internal/http/health.go", "internal/http/router.go"}, "verified": true,
+				"checks":   []any{map[string]any{"command": "go test ./...", "stage": "final", "round": 1, "passed": true, "exit_code": 0, "duration_ms": 9410}},
 				"warnings": []string{"the summary mentions files that are not in the change or the repository: internal/http/ping.go"},
-				"steps": 6, "usage": map[string]any{"input_tokens": 41230, "output_tokens": 2210, "model_calls": 6}, "limits": map[string]any{}}}),
+				"steps":    6, "usage": map[string]any{"input_tokens": 41230, "output_tokens": 2210, "model_calls": 6}, "limits": map[string]any{}}}),
 		},
 		Diff:   devDiff,
 		Bundle: []byte("bundle"),

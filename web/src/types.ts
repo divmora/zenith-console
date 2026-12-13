@@ -17,6 +17,7 @@ export interface Host {
   platform: "github" | "gitlab";
   name: string;
   base_url: string;
+  api_url?: string;
   token_env: string;
   token_set: boolean;
   created_by: string;
@@ -68,6 +69,18 @@ export interface Task {
   diff_truncated?: boolean;
   has_diff: boolean;
   has_bundle: boolean;
+  has_checkpoint: boolean;
+  approve_plan?: boolean;
+  resume_action?: "approve" | "feedback";
+  resume_text?: string;
+  resumed_by?: string;
+  publish_state?: "running" | "done" | "failed";
+  publish_error?: string;
+  pr_url?: string;
+  pr_number?: number;
+  pr_draft?: boolean;
+  published_by?: string;
+  published_at?: string;
 }
 
 export interface Check {

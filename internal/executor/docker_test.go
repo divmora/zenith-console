@@ -84,10 +84,10 @@ func TestDockerRunsZenith(t *testing.T) {
 		Image:      image,
 		CloneURL:   "https://github.com/octocat/Hello-World.git",
 		BaseBranch: "master",
-		Args: []string{"run", "--events", "-", "--events-level", "full", "--result", "/tmp/zenith-result.json",
-			"--timeout", "5m", "--task", "Add HELLO.md", "--model", "openai-compatible:fake"},
-		Env: map[string]string{"OPENAI_COMPATIBLE_BASE_URL": "http://" + ln.Addr().String() + "/v1", "OPENAI_COMPATIBLE_API_KEY": "fake-model-key-123"},
 	}
+	args := []string{"run", "--events", "-", "--events-level", "full", "--result", "/tmp/zenith-result.json",
+		"--timeout", "5m", "--task", "Add HELLO.md", "--model", "openai-compatible:fake"}
+	env := map[string]string{"OPENAI_COMPATIBLE_BASE_URL": "http://" + ln.Addr().String() + "/v1", "OPENAI_COMPATIBLE_API_KEY": "fake-model-key-123"}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	sb, err := d.Prepare(ctx, job)
@@ -98,7 +98,23 @@ func TestDockerRunsZenith(t *testing.T) {
 	defer func() { _ = sb.Close(context.Background()) }()
 
 	var lines [][]byte
-	code, logs, err := sb.Run(ctx, func(l []byte) { lines = append(lines, l) })
+	// Files and git in the sandbox, next to the repository.
+	if err := sb.WriteFile(ctx, "note.txt", []byte("kept outside the repo")); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := sb.ReadFile(ctx, "note.txt", 100); err != nil || string(b) != "kept outside the repo" {
+		t.Errorf("ReadFile = %q, %v", b, err)
+	}
+	if _, err := sb.ReadFile(ctx, "note.txt", 5); err == nil {
+		t.Error("ReadFile over the limit must fail")
+	}
+	if out, err := sb.Git(ctx, "status", "--porcelain"); err != nil || out != "" {
+		t.Errorf("git status = %q, %v (files outside the repo must not show)", out, err)
+	}
+	if _, err := sb.Git(ctx, "-c", "core.sshCommand=x", "status"); err == nil {
+		t.Error("git -c must be refused")
+	}
+	code, logs, err := sb.Run(ctx, args, env, func(l []byte) { lines = append(lines, l) })
 	if err != nil {
 		t.Fatalf("run: %v\n%s", err, logs)
 	}
@@ -168,9 +184,9 @@ func TestDockerCancel(t *testing.T) {
 	t.Cleanup(func() { close(hang); _ = srv.Close() })
 
 	d := &Docker{Network: "host"}
-	job := Job{ID: fmt.Sprintf("it-cancel-%d", time.Now().UnixNano()), Image: image, CloneURL: "https://github.com/octocat/Hello-World.git", BaseBranch: "master",
-		Args: []string{"run", "--events", "-", "--result", "/tmp/r.json", "--task", "x", "--model", "openai-compatible:fake"},
-		Env:  map[string]string{"OPENAI_COMPATIBLE_BASE_URL": "http://" + ln.Addr().String() + "/v1"}}
+	job := Job{ID: fmt.Sprintf("it-cancel-%d", time.Now().UnixNano()), Image: image, CloneURL: "https://github.com/octocat/Hello-World.git", BaseBranch: "master"}
+	args := []string{"run", "--events", "-", "--result", "/tmp/r.json", "--task", "x", "--model", "openai-compatible:fake"}
+	env := map[string]string{"OPENAI_COMPATIBLE_BASE_URL": "http://" + ln.Addr().String() + "/v1"}
 	sb, err := d.Prepare(context.Background(), job)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +196,7 @@ func TestDockerCancel(t *testing.T) {
 	started := make(chan struct{}, 1)
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := sb.Run(ctx, func([]byte) {
+		_, _, err := sb.Run(ctx, args, env, func([]byte) {
 			select {
 			case started <- struct{}{}:
 			default:
@@ -212,6 +228,14 @@ func TestPrepareRejectsUnsafeBranch(t *testing.T) {
 	d := &Docker{Binary: "/nonexistent/docker"}
 	if _, err := d.Prepare(context.Background(), Job{ID: "x", BaseBranch: "--upload-pack=evil"}); err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Errorf("Prepare = %v", err)
+	}
+}
+
+func TestSafeName(t *testing.T) {
+	for name, ok := range map[string]bool{"checkpoint.json": true, "task.bundle": true, "repo": false, "../x": false, ".hidden": false, "a/b": false, "": false} {
+		if (SafeName(name) == nil) != ok {
+			t.Errorf("SafeName(%q) ok = %v", name, !ok)
+		}
 	}
 }
 

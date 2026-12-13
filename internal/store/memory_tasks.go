@@ -12,8 +12,9 @@ import (
 // memTask is a task with the columns the API doesn't return.
 type memTask struct {
 	Task
-	diff   *string
-	bundle []byte
+	diff       *string
+	bundle     []byte
+	checkpoint []byte
 }
 
 func (m *Memory) initTasks() {
@@ -141,7 +142,7 @@ func (m *Memory) CreateTask(_ context.Context, t Task) (Task, error) {
 
 func (m *Memory) view(t *memTask) Task {
 	v := t.Task
-	v.HasDiff, v.HasBundle = t.diff != nil, t.bundle != nil
+	v.HasDiff, v.HasBundle, v.HasCheckpoint = t.diff != nil, t.bundle != nil, t.checkpoint != nil
 	v.Result = slices.Clone(t.Result)
 	return v
 }
@@ -255,7 +256,110 @@ func (m *Memory) FinishTask(_ context.Context, id string, f Finish) error {
 	if len(f.Bundle) > 0 {
 		t.bundle = slices.Clone(f.Bundle)
 	}
+	if f.Checkpoint != nil {
+		t.checkpoint = slices.Clone(f.Checkpoint)
+	}
+	if f.Status == TaskDone {
+		t.checkpoint = nil
+	}
+	t.ResumeAction, t.ResumeText = "", ""
 	return nil
+}
+
+func (m *Memory) TaskBundle(_ context.Context, id string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok || t.bundle == nil {
+		return nil, ErrNotFound
+	}
+	return slices.Clone(t.bundle), nil
+}
+
+func (m *Memory) TaskCheckpoint(_ context.Context, id string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok || t.checkpoint == nil {
+		return nil, ErrNotFound
+	}
+	return slices.Clone(t.checkpoint), nil
+}
+
+func (m *Memory) RequestResume(_ context.Context, id, action, text, by string) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok {
+		return Task{}, ErrNotFound
+	}
+	if t.Status != TaskAwaitingApproval || t.checkpoint == nil {
+		return Task{}, ErrConflict
+	}
+	t.Status, t.ResumeAction, t.ResumeText, t.ResumedBy = TaskQueued, action, text, by
+	t.ExitCode, t.Error, t.FinishedAt, t.CancelRequested, t.CancelledBy = nil, "", nil, false, ""
+	return m.view(t), nil
+}
+
+func (m *Memory) StartPublish(_ context.Context, id, by string, draft bool) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok {
+		return Task{}, ErrNotFound
+	}
+	if t.Status != TaskDone || t.CommitSHA == "" || t.bundle == nil || t.PublishState == PublishRunning || t.PublishState == PublishDone {
+		return Task{}, ErrConflict
+	}
+	now := m.now().UTC()
+	t.PublishState, t.PublishError, t.PublishStartedAt, t.PublishedBy, t.PRDraft = PublishRunning, "", &now, by, draft
+	return m.view(t), nil
+}
+
+func (m *Memory) FinishPublish(_ context.Context, id string, o PublishOutcome) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	t, ok := m.tasks[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if o.Error != "" {
+		t.PublishState, t.PublishError = PublishFailed, o.Error
+		return nil
+	}
+	now := m.now().UTC()
+	t.PublishState, t.PublishError, t.PRURL, t.PRNumber, t.PRDraft, t.PublishedAt = PublishDone, "", o.URL, o.Number, o.Draft, &now
+	return nil
+}
+
+func (m *Memory) FailStalePublishes(_ context.Context, before time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	n := 0
+	for _, t := range m.tasks {
+		if t.PublishState == PublishRunning && t.PublishStartedAt != nil && t.PublishStartedAt.Before(before) {
+			t.PublishState, t.PublishError = PublishFailed, "the console publishing this task stopped"
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *Memory) LastEventSeq(_ context.Context, taskID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	evs := m.events[taskID]
+	if len(evs) == 0 {
+		return 0, nil
+	}
+	return evs[len(evs)-1].Seq, nil
 }
 
 func (m *Memory) FailStaleTasks(_ context.Context, before time.Time) (int, error) {

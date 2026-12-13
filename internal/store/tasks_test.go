@@ -147,3 +147,129 @@ func TestTaskStoreContract(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanAndPublishContract(t *testing.T) {
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, setClock := open(t)
+			base := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+			setClock(base)
+			h, _ := s.CreateHost(ctx, Host{Platform: PlatformGitLab, Name: "GitLab", BaseURL: "https://gitlab.example.com", APIURL: "https://gitlab.example.com/api/v4", TokenEnv: "GL"})
+			if got, _ := s.GetHost(ctx, h.ID); got.APIURL != "https://gitlab.example.com/api/v4" {
+				t.Errorf("APIURL = %q", got.APIURL)
+			}
+			tk, _ := s.CreateTask(ctx, Task{HostID: h.ID, RepoPath: "g/r", BaseBranch: "main", Prompt: "p", CreatedBy: "dev", ApprovePlan: true})
+			if got, _ := s.GetTask(ctx, tk.ID); !got.ApprovePlan {
+				t.Error("ApprovePlan not stored")
+			}
+			if _, err := s.RequestResume(ctx, tk.ID, ResumeApprove, "", "dev"); !errors.Is(err, ErrConflict) {
+				t.Errorf("resume a queued task: %v", err)
+			}
+			if _, err := s.RequestResume(ctx, "6f1c2e7a-0000-4000-8000-000000000000", ResumeApprove, "", "dev"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("resume a missing task: %v", err)
+			}
+
+			// Plan proposed: checkpoint stored.
+			if c, _ := s.ClaimTask(ctx, "r", "img", 0); c == nil || !c.ApprovePlan {
+				t.Fatalf("claim = %+v", c)
+			}
+			code := 10
+			if err := s.FinishTask(ctx, tk.ID, Finish{Status: TaskAwaitingApproval, ExitCode: &code, Result: json.RawMessage(`{"plan":"1. do it"}`), Checkpoint: []byte(`{"v":1}`)}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetTask(ctx, tk.ID); got.Status != TaskAwaitingApproval || !got.HasCheckpoint {
+				t.Errorf("after plan: %+v", got)
+			}
+			if cp, err := s.TaskCheckpoint(ctx, tk.ID); err != nil || string(cp) != `{"v":1}` {
+				t.Errorf("TaskCheckpoint = %q, %v", cp, err)
+			}
+
+			// Feedback queues it again with the text; the next finish clears it.
+			got, err := s.RequestResume(ctx, tk.ID, ResumeFeedback, "smaller please", "lead")
+			if err != nil || got.Status != TaskQueued || got.ResumeAction != ResumeFeedback || got.ResumeText != "smaller please" || got.ResumedBy != "lead" || got.ExitCode != nil {
+				t.Fatalf("RequestResume = %+v, %v", got, err)
+			}
+			if c, _ := s.ClaimTask(ctx, "r", "img", 0); c == nil || c.ResumeAction != ResumeFeedback {
+				t.Fatalf("claim resumed = %+v", c)
+			}
+			if err := s.FinishTask(ctx, tk.ID, Finish{Status: TaskAwaitingApproval, ExitCode: &code, Checkpoint: []byte(`{"v":2}`)}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetTask(ctx, tk.ID); got.ResumeAction != "" || got.ResumeText != "" {
+				t.Errorf("resume not cleared: %+v", got)
+			}
+			if cp, _ := s.TaskCheckpoint(ctx, tk.ID); string(cp) != `{"v":2}` {
+				t.Errorf("checkpoint not replaced: %q", cp)
+			}
+
+			// Approve, run to done: the checkpoint goes, the bundle stays.
+			if _, err := s.RequestResume(ctx, tk.ID, ResumeApprove, "use the v2 API", "lead"); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = s.ClaimTask(ctx, "r", "img", 0)
+			if _, err := s.StartPublish(ctx, tk.ID, "dev", false); !errors.Is(err, ErrConflict) {
+				t.Errorf("publish a running task: %v", err)
+			}
+			zero := 0
+			if err := s.FinishTask(ctx, tk.ID, Finish{Status: TaskDone, ExitCode: &zero, Branch: "zenith/x", CommitSHA: "abc", Bundle: []byte("b")}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.TaskCheckpoint(ctx, tk.ID); !errors.Is(err, ErrNotFound) {
+				t.Errorf("checkpoint kept after done: %v", err)
+			}
+			if b, err := s.TaskBundle(ctx, tk.ID); err != nil || string(b) != "b" {
+				t.Errorf("TaskBundle = %q, %v", b, err)
+			}
+
+			// Publish: one at a time, retry after failure, not twice once done.
+			p1, err := s.StartPublish(ctx, tk.ID, "dev", true)
+			if err != nil || p1.PublishState != PublishRunning || !p1.PRDraft || p1.PublishedBy != "dev" {
+				t.Fatalf("StartPublish = %+v, %v", p1, err)
+			}
+			if _, err := s.StartPublish(ctx, tk.ID, "dev", true); !errors.Is(err, ErrConflict) {
+				t.Errorf("second publish while running: %v", err)
+			}
+			if err := s.FinishPublish(ctx, tk.ID, PublishOutcome{Error: "push refused"}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetTask(ctx, tk.ID); got.PublishState != PublishFailed || got.PublishError != "push refused" {
+				t.Errorf("after failed publish: %+v", got)
+			}
+			if _, err := s.StartPublish(ctx, tk.ID, "lead", false); err != nil {
+				t.Errorf("retry after failure: %v", err)
+			}
+			if err := s.FinishPublish(ctx, tk.ID, PublishOutcome{URL: "https://gitlab.example.com/g/r/-/merge_requests/7", Number: 7}); err != nil {
+				t.Fatal(err)
+			}
+			got, _ = s.GetTask(ctx, tk.ID)
+			if got.PublishState != PublishDone || got.PRNumber != 7 || got.PRURL == "" || got.PublishedAt == nil || got.PublishedBy != "lead" || got.PublishError != "" {
+				t.Errorf("after publish: %+v", got)
+			}
+			if _, err := s.StartPublish(ctx, tk.ID, "dev", false); !errors.Is(err, ErrConflict) {
+				t.Errorf("publish twice: %v", err)
+			}
+
+			// A publish whose console stopped is failed.
+			t2, _ := s.CreateTask(ctx, Task{HostID: h.ID, RepoPath: "g/r", BaseBranch: "main", Prompt: "p", CreatedBy: "dev"})
+			_, _ = s.ClaimTask(ctx, "r", "img", 0)
+			_ = s.FinishTask(ctx, t2.ID, Finish{Status: TaskDone, ExitCode: &zero, CommitSHA: "def", Bundle: []byte("b")})
+			_, _ = s.StartPublish(ctx, t2.ID, "dev", false)
+			setClock(base.Add(time.Hour))
+			if n, err := s.FailStalePublishes(ctx, base.Add(30*time.Minute)); err != nil || n != 1 {
+				t.Errorf("FailStalePublishes = %d, %v", n, err)
+			}
+
+			// Event numbering continues across invocations.
+			if n, _ := s.LastEventSeq(ctx, t2.ID); n != 0 {
+				t.Errorf("LastEventSeq empty = %d", n)
+			}
+			for _, seq := range []int{1, 2, 7} {
+				_ = s.AddEvent(ctx, t2.ID, TaskEvent{Seq: seq, Type: "x", Data: json.RawMessage(`{}`)})
+			}
+			if n, _ := s.LastEventSeq(ctx, t2.ID); n != 7 {
+				t.Errorf("LastEventSeq = %d", n)
+			}
+		})
+	}
+}
