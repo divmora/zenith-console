@@ -26,3 +26,12 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+
+  # Maintain the web UI's npm packages
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+      include: "scope"

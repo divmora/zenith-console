@@ -1,0 +1,198 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/divmora/zenith-console/internal/auth"
+	"github.com/divmora/zenith-console/internal/auth/authtest"
+	"github.com/divmora/zenith-console/internal/config"
+	"github.com/divmora/zenith-console/internal/ee/license/licensetest"
+	"github.com/divmora/zenith-console/internal/executor"
+	"github.com/divmora/zenith-console/internal/executor/executortest"
+	"github.com/divmora/zenith-console/internal/store"
+	"github.com/divmora/zenith-console/internal/tasks"
+)
+
+// TestDevServe runs the whole console with a fake identity provider, an
+// in-memory store and scripted tasks, for working on the web UI:
+//
+//	ZENITH_CONSOLE_DEV_SERVE=127.0.0.1:8899 go test -run TestDevServe -timeout 0 ./internal/server/
+//
+// then open http://127.0.0.1:8899/auth/login (signs in at once as an admin).
+func TestDevServe(t *testing.T) {
+	addr := os.Getenv("ZENITH_CONSOLE_DEV_SERVE")
+	if addr == "" {
+		t.Skip("set ZENITH_CONSOLE_DEV_SERVE=host:port to run the console for UI work")
+	}
+	ctx := context.Background()
+	idp := authtest.New(t)
+	idp.As(map[string]any{"sub": "dev-1", "email": "asha@example.com", "email_verified": true, "name": "Asha Rao"})
+	lic, _ := licensetest.Plan(t, "enterprise")
+	st := store.NewMemory()
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg := &config.Config{PublicURL: "http://" + addr, Secret: []byte(strings.Repeat("d", 32)), SessionTTL: 12 * time.Hour,
+		OIDC: config.OIDC{Issuer: idp.URL(), ClientID: "zc", GroupsClaim: "groups", RequireEmailVerified: true, AdminEmails: []string{"asha@example.com"}}}
+	a, err := auth.New(ctx, cfg, st, lic, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{"GITHUB_TOKEN": "x"}
+	h, _ := st.CreateHost(ctx, store.Host{Platform: store.PlatformGitHub, Name: "GitHub", BaseURL: "https://github.com", TokenEnv: "GITHUB_TOKEN", CreatedBy: "asha@example.com"})
+	api, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/payments-api", DefaultBranch: "main", CreatedBy: "asha@example.com"})
+	web, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/storefront", DefaultBranch: "develop", CreatedBy: "asha@example.com"})
+
+	fake := &executortest.Fake{Script: func(j executor.Job) executortest.Script { return scripts[taskKind(j)] }}
+	runner := &tasks.Runner{Store: st, Exec: fake, Lic: lic, Log: log, Getenv: func(k string) string { return vars[k] },
+		Cfg: tasks.Config{Image: "ghcr.io/divmora/zenith:0.1.1", MaxConcurrency: 1, TaskTimeout: time.Hour, Poll: 200 * time.Millisecond}}
+	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go runner.Run(rctx)
+
+	add := func(r store.Repo, by, prompt, persona string) store.Task {
+		tk, _ := st.CreateTask(ctx, store.Task{RepoID: r.ID, HostID: r.HostID, RepoPath: r.Path, BaseBranch: r.DefaultBranch, Prompt: prompt, Persona: persona, CreatedBy: by})
+		runner.Wake()
+		for {
+			got, _ := st.GetTask(ctx, tk.ID)
+			if got.Status != store.TaskQueued {
+				return got
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	add(web, "ravi@example.com", "fail: Upgrade the checkout page to the new payment widget", "")
+	add(api, "asha@example.com", "done: Add a /healthz endpoint that returns 200 and the build version.\nCover it with a test.", "")
+	add(api, "asha@example.com", "run: Review the webhook handlers for missing signature checks", "sentinel")
+	_, _ = st.CreateTask(ctx, store.Task{RepoID: web.ID, HostID: web.HostID, RepoPath: web.Path, BaseBranch: "develop", Prompt: "Write tests for the cart totals", CreatedBy: "ravi@example.com"})
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(os.Stderr, "\nconsole on http://%s/auth/login\n\n", addr)
+	_ = (&http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
+}
+
+func taskKind(j executor.Job) string {
+	for i, a := range j.Args {
+		if a == "--task" && i+1 < len(j.Args) {
+			k, _, _ := strings.Cut(j.Args[i+1], ":")
+			return k
+		}
+	}
+	return "run"
+}
+
+func devEvent(seq int, typ string, extra map[string]any) []byte {
+	m := map[string]any{"v": 1, "seq": seq, "type": typ, "time": time.Now().UTC().Format(time.RFC3339)}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, _ := json.Marshal(m)
+	return b
+}
+
+func tool(id, name string, input any) map[string]any {
+	in, _ := json.Marshal(input)
+	return map[string]any{"tool": map[string]any{"id": id, "name": name, "input": json.RawMessage(in)}}
+}
+
+func toolOut(id, name, out string, isErr bool, ms int) map[string]any {
+	return map[string]any{"tool": map[string]any{"id": id, "name": name, "output": out, "is_error": isErr, "duration_ms": ms}}
+}
+
+const devDiff = `diff --git a/internal/http/health.go b/internal/http/health.go
+new file mode 100644
+index 0000000..3b18e51
+--- /dev/null
++++ b/internal/http/health.go
+@@ -0,0 +1,14 @@
++package http
++
++import (
++	"encoding/json"
++	"net/http"
++
++	"github.com/acme/payments-api/internal/version"
++)
++
++// health answers load balancer checks with the running version.
++func health(w http.ResponseWriter, _ *http.Request) {
++	w.Header().Set("Content-Type", "application/json")
++	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version.Version})
++}
+diff --git a/internal/http/router.go b/internal/http/router.go
+index 9f2c1aa..c41d0e2 100644
+--- a/internal/http/router.go
++++ b/internal/http/router.go
+@@ -18,6 +18,7 @@ func NewRouter(s *Server) http.Handler {
+ 	mux := http.NewServeMux()
+ 	mux.HandleFunc("POST /v1/payments", s.createPayment)
+ 	mux.HandleFunc("GET /v1/payments/{id}", s.getPayment)
++	mux.HandleFunc("GET /healthz", health)
+-	mux.HandleFunc("GET /ping", ping)
+ 	return withRequestID(mux)
+ }
+`
+
+var scripts = map[string]executortest.Script{
+	"done": {
+		Lines: [][]byte{
+			devEvent(1, "task_started", map[string]any{"model": "bedrock:qwen.qwen3-coder-next"}),
+			devEvent(2, "check", map[string]any{"check": map[string]any{"command": "go test ./...", "stage": "baseline", "passed": true, "exit_code": 0, "duration_ms": 8120}}),
+			devEvent(3, "assistant_text", map[string]any{"text": "I'll look at how routes are registered, then add the endpoint next to the others."}),
+			devEvent(4, "tool_call", tool("t1", "grep", map[string]any{"pattern": "HandleFunc", "path": "internal/http"})),
+			devEvent(5, "tool_result", toolOut("t1", "grep", "internal/http/router.go:19:\tmux.HandleFunc(\"POST /v1/payments\", s.createPayment)\ninternal/http/router.go:20:\tmux.HandleFunc(\"GET /v1/payments/{id}\", s.getPayment)", false, 40)),
+			devEvent(6, "tool_call", tool("t2", "write_file", map[string]any{"path": "internal/http/health.go", "content": "package http\n..."})),
+			devEvent(7, "tool_result", toolOut("t2", "write_file", "Wrote internal/http/health.go (14 lines).", false, 3)),
+			devEvent(8, "tool_call", tool("t3", "edit_file", map[string]any{"path": "internal/http/router.go"})),
+			devEvent(9, "tool_result", toolOut("t3", "edit_file", "Edited internal/http/router.go.", false, 2)),
+			devEvent(10, "tool_call", tool("t4", "run_command", map[string]any{"command": "go test ./internal/http/..."})),
+			devEvent(11, "tool_result", toolOut("t4", "run_command", "ok  \tgithub.com/acme/payments-api/internal/http\t0.412s", false, 5230)),
+			devEvent(12, "usage", map[string]any{"usage": map[string]any{"input_tokens": 41230, "output_tokens": 2210, "model_calls": 6}}),
+			devEvent(13, "check", map[string]any{"check": map[string]any{"command": "go test ./...", "stage": "final", "round": 1, "passed": true, "exit_code": 0, "duration_ms": 9410}}),
+			devEvent(14, "committed", map[string]any{"commit": map[string]any{"sha": "8c41f0e2a9", "branch": "zenith/add-healthz-3f9a1c", "files": []string{"internal/http/health.go", "internal/http/router.go"}}}),
+			devEvent(15, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "done", "task": "Add a /healthz endpoint", "model": "bedrock:qwen.qwen3-coder-next",
+				"summary": "Added `GET /healthz`, which returns `{\"status\":\"ok\",\"version\":...}` for load balancer checks, and removed the unused `/ping` route.\n\nVerified with `go test ./...` (all packages pass).",
+				"branch": "zenith/add-healthz-3f9a1c", "base_sha": "1a2b3c4", "commit_sha": "8c41f0e2a9", "files": []string{"internal/http/health.go", "internal/http/router.go"}, "verified": true,
+				"checks": []any{map[string]any{"command": "go test ./...", "stage": "final", "round": 1, "passed": true, "exit_code": 0, "duration_ms": 9410}},
+				"warnings": []string{"the summary mentions files that are not in the change or the repository: internal/http/ping.go"},
+				"steps": 6, "usage": map[string]any{"input_tokens": 41230, "output_tokens": 2210, "model_calls": 6}, "limits": map[string]any{}}}),
+		},
+		Diff:   devDiff,
+		Bundle: []byte("bundle"),
+	},
+	"fail": {
+		Lines: [][]byte{
+			devEvent(1, "task_started", map[string]any{"model": "bedrock:qwen.qwen3-coder-next"}),
+			devEvent(2, "assistant_text", map[string]any{"text": "The new widget needs the payments SDK v4, which isn't in package.json."}),
+			devEvent(3, "tool_call", tool("t1", "run_command", map[string]any{"command": "pnpm add @acme/pay-widget@4"})),
+			devEvent(4, "tool_result", toolOut("t1", "run_command", "ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/@acme%2Fpay-widget: Not Found - 404", true, 2100)),
+			devEvent(5, "warning", map[string]any{"text": "checks that could not run, so the change is not verified: pnpm test"}),
+			devEvent(6, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "failed", "task": "Upgrade the checkout page", "model": "bedrock:qwen.qwen3-coder-next",
+				"error": "The payment widget package is not published to the public registry; the sandbox cannot install it.",
+				"steps": 3, "usage": map[string]any{"input_tokens": 9800, "output_tokens": 640, "model_calls": 3}, "limits": map[string]any{}}}),
+		},
+		ExitCode: 30,
+	},
+	"run": {
+		Lines: [][]byte{
+			devEvent(1, "task_started", map[string]any{"model": "bedrock:qwen.qwen3-coder-next"}),
+			devEvent(2, "assistant_text", map[string]any{"text": "As Sentinel I'll start with the webhook entry points and how they verify signatures."}),
+			devEvent(3, "tool_call", tool("t1", "list_files", map[string]any{"path": "internal/webhooks"})),
+			devEvent(4, "tool_result", toolOut("t1", "list_files", "stripe.go\nadyen.go\nverify.go\nverify_test.go", false, 4)),
+			devEvent(5, "tool_call", tool("t2", "read_file", map[string]any{"path": "internal/webhooks/adyen.go"})),
+			devEvent(6, "usage", map[string]any{"usage": map[string]any{"input_tokens": 12100, "output_tokens": 830, "model_calls": 3}}),
+		},
+		Block: true,
+	},
+}

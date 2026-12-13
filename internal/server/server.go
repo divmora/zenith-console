@@ -23,8 +23,16 @@ import (
 	"github.com/divmora/zenith-console/internal/version"
 )
 
-//go:embed ui
+// The web UI is built from web/ (make web) into ui/ and embedded; only
+// ui/.keep is committed, so go:embed compiles before the first build.
+//
+//go:embed all:ui
 var uiFiles embed.FS
+
+// uiMissing is served when the binary was built without the web UI.
+var uiMissing = []byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Zenith Console</title></head>
+<body><h1>The web UI isn't in this build</h1><p>This binary was built without the console's web app. Run <code>make web</code>
+and build again, or use a release binary or image. The API works without it.</p></body></html>`)
 
 // Server is the console's HTTP application.
 type Server struct {
@@ -185,10 +193,22 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 		name = "index.html"
 	}
 	if st, err := fs.Stat(sub, name); err != nil || st.IsDir() {
+		if strings.HasPrefix(name, "assets/") {
+			http.NotFound(w, r)
+			return
+		}
 		name = "index.html"
 	}
 	if name == "index.html" {
 		w.Header().Set("Cache-Control", "no-cache")
+		if _, err := fs.Stat(sub, name); err != nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(uiMissing)
+			return
+		}
+	} else if strings.HasPrefix(name, "assets/index-") {
+		// Vite names bundles by content hash: they never change.
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	http.ServeFileFS(w, r, sub, name)
 }

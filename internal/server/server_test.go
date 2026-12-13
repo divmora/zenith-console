@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -194,26 +195,47 @@ func TestBadEnvKeyRunsFreeCore(t *testing.T) {
 
 func TestUI(t *testing.T) {
 	e := setup(t)
-	for _, p := range []string{"/", "/tasks/123"} {
+	built := true
+	if _, err := fs.Stat(uiFiles, "ui/index.html"); err != nil {
+		built = false
+		t.Log("web UI not built (make web): checking the fallback page")
+	}
+	for _, p := range []string{"/", "/tasks/123", "/repos"} {
 		resp, err := e.client.Get(e.app.URL + p)
 		if err != nil {
 			t.Fatal(err)
 		}
 		b, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if resp.StatusCode != 200 || !bytes.Contains(b, []byte(`id="root"`)) {
-			t.Errorf("%s: %d", p, resp.StatusCode)
+		want := []byte(`id="root"`)
+		if !built {
+			want = []byte("isn't in this build")
+		}
+		if resp.StatusCode != 200 || !bytes.Contains(b, want) {
+			t.Errorf("%s: %d %q", p, resp.StatusCode, b[:min(len(b), 200)])
 		}
 		if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe") {
 			t.Errorf("%s CSP = %q", p, csp)
 		}
 	}
-	resp, err := e.client.Get(e.app.URL + "/app.js")
-	if err != nil {
-		t.Fatal(err)
+	for _, p := range []string{"/assets/missing.js", "/.keep"} {
+		resp, err := e.client.Get(e.app.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if p == "/assets/missing.js" && resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d", p, resp.StatusCode)
+		}
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "javascript") {
-		t.Errorf("/app.js: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	if built {
+		resp, err := e.client.Get(e.app.URL + "/assets/theme.js")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "javascript") {
+			t.Errorf("/assets/theme.js: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
 	}
 }

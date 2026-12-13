@@ -2,8 +2,8 @@
 
 Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmora's autonomous coding agent. Give it a task from the UI, the API or an issue; the console runs the Zenith agent in a sandbox, shows you its plan and its work live, and opens the pull request when you approve.
 
-> **Status: early development (C1).** Sign-in, roles, licence keys, code hosts, the repository allowlist and
-> running tasks in Docker sandboxes work through the API; the web UI for them is next. The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
+> **Status: early development (C1).** Sign in, add a code host and repositories, give the agent tasks, follow them
+> live and read the diff, in the web UI or the API. Opening the pull request comes next (C2). The plan is in [docs/DESIGN.md](docs/DESIGN.md) and progress in [ROADMAP.md](ROADMAP.md).
 
 ## Quick start (Docker Compose)
 
@@ -45,12 +45,14 @@ Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 ## Running tasks
 
 1. Put a code host token in the console's environment (for example `GITHUB_TOKEN`, read access to the repositories is
-   enough), restart, and add the host as an admin: `POST /api/v1/hosts` with `platform`, `name`, `base_url` and
-   `token_env` (the variable's name; the token itself is never stored).
-2. Allow repositories: `POST /api/v1/repos` with `host_id`, `path` and `default_branch`.
-3. Create a task: `POST /api/v1/tasks` with `repo_id` and `task` (and optionally `persona`, `model`, `base_branch`).
-   Follow it live with `GET /api/v1/tasks/{id}/events` (server-sent events); read the change with
-   `GET /api/v1/tasks/{id}/diff`.
+   enough) and restart. As an admin, open **Repositories**, add the host (it names the variable; the token itself is
+   never stored) and allow repositories.
+2. **New task**: pick a repository, describe the change, optionally pick a persona or a model.
+3. The task page follows the agent live (steps, tool calls, checks), then shows the result, whether zenith verified
+   it, and the diff.
+
+The same through the API: `POST /api/v1/hosts`, `POST /api/v1/repos`, `POST /api/v1/tasks`, then
+`GET /api/v1/tasks/{id}/events` (server-sent events) and `GET /api/v1/tasks/{id}/diff`.
 
 Each task gets its own Docker volume. A short-lived container clones the repository with the host token; zenith
 then runs in a separate container without it, with all capabilities dropped and CPU, memory and process limits. The

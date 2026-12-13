@@ -7,3 +7,6 @@ data/
 .env.*
 *.pem
 *.key
+web/node_modules/
+internal/server/ui/assets/
+internal/server/ui/index.html
