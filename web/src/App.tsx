@@ -1,8 +1,21 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { NavLink, Route, Routes } from "react-router-dom";
-import { Activity, BarChart3, CalendarClock, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScrollText, Sun, Warehouse } from "lucide-react";
+import { NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { Activity, BarChart3, CalendarClock, ChevronRight, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScrollText, Sun, Warehouse, type LucideIcon } from "lucide-react";
 import { get, post, setCSRF } from "@/api";
 import { Button } from "@/components/ui/button";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarHeader,
+  SidebarInset,
+  SidebarLabel,
+  SidebarProvider,
+  SidebarTrigger,
+  sidebarItemClass,
+  useSidebar,
+} from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { Me } from "@/types";
 import TasksPage from "@/pages/Tasks";
@@ -40,91 +53,154 @@ export default function App() {
   if (!me) return null;
   return (
     <MeContext.Provider value={me}>
-      <div className="min-h-screen">
-        <TopBar />
-        <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-          <Routes>
-            <Route path="/" element={<TasksPage />} />
-            <Route path="/tasks/new" element={<NewTaskPage />} />
-            <Route path="/tasks/:id" element={<TaskPage />} />
-            <Route path="/repos" element={<ReposPage />} />
-            <Route path="/models" element={<ModelsPage />} />
-            <Route path="/usage" element={<UsagePage />} />
-            <Route path="/schedules" element={<SchedulesPage />} />
-            <Route path="/audit" element={<AuditPage />} />
-            <Route path="/stats" element={<MetricsPage />} />
-            <Route path="/license" element={<LicensePage />} />
-            <Route path="*" element={<p className="text-sm text-muted-foreground">There is no page here.</p>} />
-          </Routes>
-        </main>
-      </div>
+      <SidebarProvider>
+        <AppSidebar />
+        <SidebarInset>
+          <PageBar />
+          <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+            <Routes>
+              <Route path="/" element={<TasksPage />} />
+              <Route path="/tasks/new" element={<NewTaskPage />} />
+              <Route path="/tasks/:id" element={<TaskPage />} />
+              <Route path="/repos" element={<ReposPage />} />
+              <Route path="/models" element={<ModelsPage />} />
+              <Route path="/usage" element={<UsagePage />} />
+              <Route path="/schedules" element={<SchedulesPage />} />
+              <Route path="/audit" element={<AuditPage />} />
+              <Route path="/stats" element={<MetricsPage />} />
+              <Route path="/license" element={<LicensePage />} />
+              <Route path="*" element={<p className="text-sm text-muted-foreground">There is no page here.</p>} />
+            </Routes>
+          </main>
+        </SidebarInset>
+      </SidebarProvider>
     </MeContext.Provider>
   );
 }
 
-function TopBar() {
+type NavItem = { to: string; label: string; icon: LucideIcon; match: (path: string) => boolean };
+
+function useNav(): { label: string; items: NavItem[] }[] {
   const me = useMe();
-  const nav = [
-    { to: "/", label: "Tasks", icon: ListTodo, end: true },
-    { to: "/repos", label: "Repositories", icon: Warehouse },
-    { to: "/models", label: "Models", icon: Cpu },
-    { to: "/schedules", label: "Schedules", icon: CalendarClock },
-    { to: "/usage", label: "Usage", icon: BarChart3 },
-    { to: "/stats", label: "Metrics", icon: Activity },
-    ...(me.role === "admin" ? [{ to: "/audit", label: "Audit", icon: ScrollText }] : []),
-    { to: "/license", label: "Licence", icon: KeyRound },
+  const exact = (to: string) => (p: string) => p === to;
+  const prefix = (to: string) => (p: string) => p === to || p.startsWith(to + "/");
+  return [
+    {
+      label: "Workspace",
+      items: [
+        // Task pages belong to Tasks; the new task form has its own button.
+        { to: "/", label: "Tasks", icon: ListTodo, match: (p) => p === "/" || (p.startsWith("/tasks/") && p !== "/tasks/new") },
+        { to: "/schedules", label: "Schedules", icon: CalendarClock, match: prefix("/schedules") },
+        { to: "/repos", label: "Repositories", icon: Warehouse, match: prefix("/repos") },
+      ],
+    },
+    {
+      label: "Insights",
+      items: [
+        { to: "/usage", label: "Usage", icon: BarChart3, match: prefix("/usage") },
+        { to: "/stats", label: "Metrics", icon: Activity, match: prefix("/stats") },
+        ...(me.role === "admin" ? [{ to: "/audit", label: "Audit", icon: ScrollText, match: prefix("/audit") }] : []),
+      ],
+    },
+    {
+      label: "Settings",
+      items: [
+        { to: "/models", label: "Models", icon: Cpu, match: prefix("/models") },
+        { to: "/license", label: "Licence", icon: KeyRound, match: exact("/license") },
+      ],
+    },
   ];
+}
+
+function AppSidebar() {
+  const me = useMe();
+  const { pathname } = useLocation();
+  const { setMobileOpen } = useSidebar();
+  const groups = useNav();
+  // Following a link closes the mobile drawer.
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname, setMobileOpen]);
   async function signOut() {
     await post("/auth/logout").catch(() => undefined);
     location.href = "/";
   }
+  const who = me.name || me.email;
   return (
-    <header className="border-b bg-card">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
-        <NavLink to="/" className="flex shrink-0 items-center gap-2 font-semibold whitespace-nowrap">
-          <img src="/assets/favicon.svg" alt="" className="size-6" />
-          Zenith Console
+    <Sidebar>
+      <SidebarHeader>
+        <NavLink to="/" className="flex h-10 items-center gap-2.5 overflow-hidden rounded-md px-1.5 font-semibold whitespace-nowrap md:group-data-[state=collapsed]/sidebar:justify-center md:group-data-[state=collapsed]/sidebar:px-0" title="Zenith Console">
+          <img src="/assets/favicon.svg" alt="" className="size-7 shrink-0" />
+          <SidebarLabel>Zenith Console</SidebarLabel>
         </NavLink>
-        <nav className="flex items-center gap-1 text-sm">
-          {nav.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              end={n.end}
-              title={n.label}
-              aria-label={n.label}
-              className={({ isActive }) =>
-                cn("flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground", isActive && "bg-accent text-foreground")
-              }
-            >
-              <n.icon className="size-4" aria-hidden />
-              <span className="hidden xl:inline">{n.label}</span>
-            </NavLink>
-          ))}
-        </nav>
-        <div className="ml-auto flex items-center gap-2">
-          <Button asChild size="sm">
-            <NavLink to="/tasks/new">
-              <Plus /> New task
-            </NavLink>
-          </Button>
-          <ThemeToggle />
-          <span
-            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-medium 2xl:hidden"
-            title={`${me.name || me.email} (${me.role})`}
-            aria-label={`Signed in as ${me.name || me.email}, ${me.role}`}
-          >
-            {initials(me.name || me.email)}
+        <Button asChild size="sm" className="w-full md:group-data-[state=collapsed]/sidebar:size-8 md:group-data-[state=collapsed]/sidebar:px-0">
+          <NavLink to="/tasks/new" title="New task" aria-label="New task">
+            <Plus /> <SidebarLabel>New task</SidebarLabel>
+          </NavLink>
+        </Button>
+      </SidebarHeader>
+      <SidebarContent>
+        {groups.map((g) => (
+          <SidebarGroup key={g.label} label={g.label}>
+            {g.items.map((n) => {
+              const active = n.match(pathname);
+              return (
+                <li key={n.to}>
+                  <NavLink to={n.to} title={n.label} aria-current={active ? "page" : undefined} className={sidebarItemClass(active)}>
+                    <n.icon aria-hidden />
+                    <SidebarLabel>{n.label}</SidebarLabel>
+                  </NavLink>
+                </li>
+              );
+            })}
+          </SidebarGroup>
+        ))}
+      </SidebarContent>
+      <SidebarFooter>
+        <div className="flex items-center gap-2.5 overflow-hidden px-1 md:group-data-[state=collapsed]/sidebar:justify-center md:group-data-[state=collapsed]/sidebar:px-0" title={`${who} (${me.role})`}>
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-accent text-xs font-medium" aria-hidden>
+            {initials(who)}
           </span>
-          <span className="hidden text-right text-xs leading-tight whitespace-nowrap text-muted-foreground 2xl:block" title={me.email}>
-            <span className="block text-foreground">{me.name || me.email}</span>
-            {me.role}
+          <span className="min-w-0 flex-1 text-xs leading-tight md:group-data-[state=collapsed]/sidebar:hidden">
+            <span className="block truncate font-medium text-sidebar-foreground">{who}</span>
+            <span className="block truncate text-muted-foreground">
+              {me.role}
+              {me.name && me.email ? ` · ${me.email}` : ""}
+            </span>
           </span>
-          <Button variant="ghost" size="icon-sm" onClick={signOut} title="Sign out" aria-label="Sign out">
-            <LogOut />
-          </Button>
         </div>
-      </div>
+        <div className="flex items-center gap-1 md:group-data-[state=collapsed]/sidebar:flex-col">
+          <ThemeToggle />
+          <button type="button" onClick={signOut} title="Sign out" aria-label="Sign out" className={cn(sidebarItemClass(false), "flex-1")}>
+            <LogOut aria-hidden />
+            <SidebarLabel>Sign out</SidebarLabel>
+          </button>
+        </div>
+      </SidebarFooter>
+    </Sidebar>
+  );
+}
+
+// PageBar is the slim bar above each page: the sidebar toggle and where you are.
+function PageBar() {
+  const { pathname } = useLocation();
+  const groups = useNav();
+  const item = groups.flatMap((g) => g.items.map((i) => ({ ...i, group: g.label }))).find((i) => i.match(pathname));
+  const here = pathname === "/tasks/new" ? { group: "Workspace", label: "New task" } : item;
+  return (
+    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur sm:px-6">
+      <SidebarTrigger />
+      <div aria-hidden className="mx-1 h-4 border-l" />
+      <NavLink to="/" className="flex items-center gap-2 font-semibold md:hidden">
+        <img src="/assets/favicon.svg" alt="" className="size-5" />
+      </NavLink>
+      {here && (
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+          <span className="hidden text-muted-foreground sm:inline">{here.group}</span>
+          <ChevronRight className="hidden size-3.5 text-muted-foreground sm:inline" aria-hidden />
+          <span className="truncate font-medium">{pathname.startsWith("/tasks/") && pathname !== "/tasks/new" ? "Task" : here.label}</span>
+        </nav>
+      )}
     </header>
   );
 }
@@ -147,7 +223,7 @@ function ThemeToggle() {
     setDark(!dark);
   }
   return (
-    <Button variant="ghost" size="icon-sm" onClick={toggle} title="Toggle dark mode" aria-label="Toggle dark mode">
+    <Button variant="ghost" size="icon-sm" onClick={toggle} title="Toggle dark mode" aria-label="Toggle dark mode" className="hover:bg-sidebar-accent">
       {dark ? <Sun /> : <Moon />}
     </Button>
   );
