@@ -36,7 +36,10 @@ LABEL org.opencontainers.image.title="zenith-console" \
       org.opencontainers.image.source="https://github.com/divmora/zenith-console" \
       org.opencontainers.image.licenses="Elastic-2.0" \
       org.opencontainers.image.vendor="DIVMORA Technologies"
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# `apt-get upgrade` pulls in security fixes published after the base image was
+# built.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home /home/app --create-home app
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
