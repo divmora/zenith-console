@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/divmora/zenith-console/compare/v0.1.0...v0.2.0) (2026-12-22)
+
+
+### Features
+
+* **ui:** dashboard-style left sidebar instead of the top navbar ([#19](https://github.com/divmora/zenith-console/issues/19)) ([28de4cc](https://github.com/divmora/zenith-console/commit/28de4cc3da9d5e6f53cab359d9863161682c6ee2))
+
+
+### Bug Fixes
+
+* **docker:** install Debian security fixes in the image ([#30](https://github.com/divmora/zenith-console/issues/30)) ([cf82214](https://github.com/divmora/zenith-console/commit/cf8221443efec9ed0c20857fe238a907bc690cb6))
+
 ## 0.1.0 (2026-12-13)
 
 
