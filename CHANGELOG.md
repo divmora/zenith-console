@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/divmora/zenith-console/compare/v0.2.0...v0.3.0) (2026-12-25)
+
+
+### Features
+
+* **deploy:** Helm chart for Kubernetes installs ([#34](https://github.com/divmora/zenith-console/issues/34)) ([b01fac5](https://github.com/divmora/zenith-console/commit/b01fac54ad74bfb1774990e77e364a74f4eefe35))
+* run tasks with zenith 0.4.0 ([#31](https://github.com/divmora/zenith-console/issues/31)) ([8fb07e8](https://github.com/divmora/zenith-console/commit/8fb07e83b84d1ce51e3493754d37d3a5bfbb0e84))
+
 ## [0.2.0](https://github.com/divmora/zenith-console/compare/v0.1.0...v0.2.0) (2026-12-22)
 
 
