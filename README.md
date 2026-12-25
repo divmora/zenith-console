@@ -51,6 +51,7 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_SANDBOX_NETWORK` | | Docker network for sandboxes (default bridge). |
 | `ZENITH_CONSOLE_SANDBOX_CPUS`, `_SANDBOX_MEMORY`, `_SANDBOX_PIDS` | | Per-sandbox limits, default `2`, `4g`, `1024`. |
 | `ZENITH_CONSOLE_TASK_TIMEOUT` | | Default `1h`. |
+| `ZENITH_CONSOLE_CLONE_DEPTH` | | How many commits of history each sandbox clones, default `50`. More is fetched when a plan or a pull request needs an older commit. `0` clones all history: slower on a large repository, but the agent can then use all of `git log` and `git blame`. |
 | `ZENITH_CONSOLE_MAX_CONCURRENCY` | | Cap on tasks at once, on top of the licence (free core: 1). |
 | `ZENITH_CONSOLE_DOCKER` | | The docker CLI, default `docker`. |
 | `ZENITH_CONSOLE_EXECUTOR` | | `docker` (default) or `kubernetes` (needs the `kubernetes` licence feature). |

@@ -139,7 +139,7 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	}
 	r := &Runner{Store: st, Exec: &executor.Docker{Network: "host", CPUs: "1", Memory: "1g", PIDs: 512}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		Getenv: getenv, Models: ms,
-		Cfg: Config{Image: image, TaskTimeout: 10 * time.Minute, Poll: 200 * time.Millisecond}}
+		Cfg: Config{Image: image, CloneDepth: 1, TaskTimeout: 10 * time.Minute, Poll: 200 * time.Millisecond}}
 	rctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { r.Run(rctx); close(done) }()
@@ -173,6 +173,13 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	if !strings.Contains(res.Plan, "HELLO.md") {
 		t.Errorf("plan = %q", res.Plan)
 	}
+
+	// While the plan waits, main moves on by more than the clone's depth:
+	// resuming and publishing need the plan's base commit all the same.
+	for i := range 12 {
+		gitRun(work, "commit", "--quiet", "--allow-empty", "-m", fmt.Sprintf("later %d", i))
+	}
+	gitRun(work, "push", "--quiet", bare, "main")
 
 	if _, err := st.RequestResume(ctx, tk.ID, store.ResumeApprove, "", "lead"); err != nil {
 		t.Fatal(err)

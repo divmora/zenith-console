@@ -34,8 +34,9 @@ features behind a Divmora licence key (license-go DIV1 tokens), split by feature
 2. **Queue.** Durable queue in PostgreSQL (`FOR UPDATE SKIP LOCKED`), so pending tasks survive restarts and several
    console instances can share work. Global and per-repository concurrency caps; one running task per target branch.
 3. **Executor.** Starts a container from `ghcr.io/divmora/zenith:<version>` with a fresh clone of the base branch.
-   The clone uses a short-lived read-only token, removed from the workspace before the agent starts. The console
-   picks the zenith image version; tasks record it.
+   The clone has only recent history (`ZENITH_CONSOLE_CLONE_DEPTH`); more is fetched when a resumed plan or
+   publishing needs an older commit. It uses a short-lived read-only token, removed from the workspace before the
+   agent starts. The console picks the zenith image version; tasks record it.
 4. **Live view.** The executor runs `zenith run --events -` and streams events to the console, which stores them and
    forwards them to the UI over SSE: steps, tool calls, checks, warnings, cost.
 5. **Plan approval.** With approval on, the console runs `zenith run --approve-plan --checkpoint FILE`. On exit

@@ -71,6 +71,8 @@ type Sandbox struct {
 	PIDs   int
 	// TaskTimeout stops a task that runs longer.
 	TaskTimeout time.Duration
+	// CloneDepth is how many commits of history each clone gets (0 = all).
+	CloneDepth int
 	// MaxConcurrency caps tasks running at once on top of the licence
 	// limit (0 = the licence limit only).
 	MaxConcurrency int
@@ -139,6 +141,7 @@ const (
 	DefaultCPUs        = "2"
 	DefaultMemory      = "4g"
 	DefaultPIDs        = 1024
+	DefaultCloneDepth  = 50
 )
 
 // DefaultScopes are requested when OIDC_SCOPES is unset.
@@ -166,6 +169,7 @@ func Load(getenv func(string) string) (*Config, error) {
 			Memory:       firstNonEmpty(get("SANDBOX_MEMORY"), DefaultMemory),
 			PIDs:         DefaultPIDs,
 			TaskTimeout:  DefaultTaskTimeout,
+			CloneDepth:   DefaultCloneDepth,
 			DefaultModel: get("DEFAULT_MODEL"),
 			PassEnv:      list(get("SANDBOX_PASS_ENV")),
 			Executor:     firstNonEmpty(get("EXECUTOR"), "docker"),
@@ -229,7 +233,7 @@ func Load(getenv func(string) string) (*Config, error) {
 			c.Sandbox.TaskTimeout = d
 		}
 	}
-	for name, dst := range map[string]*int{"SANDBOX_PIDS": &c.Sandbox.PIDs, "MAX_CONCURRENCY": &c.Sandbox.MaxConcurrency} {
+	for name, dst := range map[string]*int{"SANDBOX_PIDS": &c.Sandbox.PIDs, "MAX_CONCURRENCY": &c.Sandbox.MaxConcurrency, "CLONE_DEPTH": &c.Sandbox.CloneDepth} {
 		if v := get(name); v != "" {
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {

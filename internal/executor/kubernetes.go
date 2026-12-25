@@ -202,7 +202,8 @@ type kubeSandbox struct {
 
 // Prepare creates the pod, waits for it to run and clones the repository.
 func (k *Kubernetes) Prepare(ctx context.Context, job Job) (Sandbox, error) {
-	if err := safeRef(job.BaseBranch); err != nil {
+	clone, err := cloneArgs(job, Workspace)
+	if err != nil {
 		return nil, err
 	}
 	pod, err := k.PodSpec(job)
@@ -225,7 +226,7 @@ func (k *Kubernetes) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 		env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"] = "2", "http.extraHeader", job.AuthHeader
 	}
 	var out bytes.Buffer
-	cmd := withEnv("/workspace", "git", "clone", "--quiet", "--no-tags", "--single-branch", "--branch", job.BaseBranch, "--", job.CloneURL, Workspace)
+	cmd := withEnv("/workspace", append([]string{"/bin/sh"}, clone...)...)
 	if err := k.run(ctx, s.pod, cmd, bytes.NewReader(envScript(env)), &out, &out); err != nil {
 		_ = s.Close(context.WithoutCancel(ctx))
 		msg := redact(redactEnv(lastLine(out.String()), k.ExtraEnv), job.AuthHeader)

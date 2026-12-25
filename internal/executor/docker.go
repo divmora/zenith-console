@@ -94,7 +94,8 @@ func envFlags(env map[string]string) []string {
 
 // Prepare creates the volume and clones the repository into it.
 func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
-	if err := safeRef(job.BaseBranch); err != nil {
+	clone, err := cloneArgs(job, Workspace)
+	if err != nil {
 		return nil, err
 	}
 	name := "zc-" + safeName.ReplaceAllString(job.ID, "-")
@@ -117,12 +118,12 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 	}
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(n)
 	args := []string{"run", "--rm", "--name", name + "-clone", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-		"-v", s.volume + ":/workspace", "--entrypoint", "git"}
+		"-v", s.volume + ":/workspace", "--entrypoint", "sh"}
 	if d.Network != "" {
 		args = append(args, "--network", d.Network)
 	}
 	args = append(args, envFlags(env)...)
-	args = append(args, job.Image, "clone", "--quiet", "--no-tags", "--single-branch", "--branch", job.BaseBranch, "--", job.CloneURL, Workspace)
+	args = append(append(args, job.Image), clone...)
 	if out, err := d.cmd(ctx, env, args...).CombinedOutput(); err != nil {
 		_ = s.Close(context.WithoutCancel(ctx))
 		msg := redact(redactEnv(lastLine(string(out)), d.ExtraEnv), job.AuthHeader)

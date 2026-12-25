@@ -57,6 +57,9 @@ func TestPlanReviewFlow(t *testing.T) {
 	if strings.Join(second.Args[:5], " ") != "resume --checkpoint /workspace/checkpoint.json --feedback Keep it smaller" {
 		t.Errorf("feedback args = %q", second.Args)
 	}
+	if jobs := e.fake.JobsSeen(); jobs[0].Commit != "" || jobs[1].Commit != "1111111" {
+		t.Errorf("commits asked for = %q, %q; only the resume needs the plan's base", jobs[0].Commit, jobs[1].Commit)
+	}
 	if string(second.Written["checkpoint.json"]) != checkpointJSON {
 		t.Errorf("checkpoint written = %q", second.Written["checkpoint.json"])
 	}
@@ -143,7 +146,7 @@ func TestPublish(t *testing.T) {
 		t.Fatalf("after publish: %+v", got)
 	}
 	jobs := e.fake.JobsSeen()
-	if pj := jobs[len(jobs)-1]; pj.ID != tk.ID+"-publish" || pj.CloneURL != "https://github.com/divmora/demo.git" || pj.BaseBranch != "main" {
+	if pj := jobs[len(jobs)-1]; pj.ID != tk.ID+"-publish" || pj.CloneURL != "https://github.com/divmora/demo.git" || pj.BaseBranch != "main" || pj.Commit != "1111111" || pj.Depth != 7 {
 		t.Errorf("publish job = %+v", pj)
 	}
 	call := e.fake.CallsSeen()[1]

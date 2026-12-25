@@ -283,6 +283,10 @@
           "type": "string",
           "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))*$"
         },
+        "cloneDepth": {
+          "type": "integer",
+          "minimum": 0
+        },
         "maxConcurrency": {
           "type": "integer",
           "minimum": 0
