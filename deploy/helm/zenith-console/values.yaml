@@ -123,6 +123,11 @@ sandboxes:
   memory: ""
   ephemeralStorage: ""
   nodeSelector: {}
+  # To keep sandboxes on their own nodes, taint those nodes, tolerate the taint
+  # here and select them with nodeSelector (a toleration alone also lets
+  # sandboxes run elsewhere).
+  # e.g. [{ key: dedicated, operator: Equal, value: agents, effect: NoSchedule }]
+  tolerations: []
   # How long a task may run, e.g. 2h. Empty: the console's default (1h).
   taskTimeout: ""
   # How many commits of history each sandbox clones. 0: all of them (slower on a

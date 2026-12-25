@@ -175,6 +175,10 @@ Fail early on values that would start a console that can't work.
 {{- $selector = append $selector (printf "%s=%s" $k (toString $v)) }}
 {{- end }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_KUBE_NODE_SELECTOR" "value" (join "," $selector)) }}
+{{- with .tolerations }}
+- name: ZENITH_CONSOLE_KUBE_TOLERATIONS
+  value: {{ toJson . | quote }}
+{{- end }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_TASK_TIMEOUT" "value" .taskTimeout) }}
 - name: ZENITH_CONSOLE_CLONE_DEPTH
   value: {{ .cloneDepth | int | quote }}
