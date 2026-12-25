@@ -92,7 +92,8 @@ func TestKubeSandboxSteps(t *testing.T) {
 	cs := fake.NewClientset()
 	var calls [][]string
 	var stdins []string
-	k := &Kubernetes{Client: cs, Namespace: "zenith", StartTimeout: 3 * time.Second}
+	k := &Kubernetes{Client: cs, Namespace: "zenith", StartTimeout: 3 * time.Second,
+		ExtraEnv: map[string]string{"HTTPS_PROXY": "http://proxy:3128"}}
 	k.exec = func(_ context.Context, pod string, cmd []string, stdin io.Reader, stdout, _ io.Writer) error {
 		calls = append(calls, cmd)
 		in := ""
@@ -128,6 +129,9 @@ func TestKubeSandboxSteps(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(calls[0], " "), "c2VjcmV0") || !strings.Contains(stdins[0], "export GIT_CONFIG_VALUE_1='Authorization: Basic c2VjcmV0'") {
 		t.Errorf("clone: cmd %q, stdin %q", calls[0], stdins[0])
+	}
+	if !strings.Contains(stdins[0], "export HTTPS_PROXY='http://proxy:3128'") {
+		t.Errorf("the clone has no proxy: stdin %q", stdins[0])
 	}
 	if err := sb.WriteFile(ctx, "checkpoint.json", []byte("cp")); err != nil || stdins[1] != "cp" {
 		t.Errorf("WriteFile: %v %q", err, stdins[1])

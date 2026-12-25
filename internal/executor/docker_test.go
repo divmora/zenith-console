@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -221,6 +222,37 @@ func TestDockerCancel(t *testing.T) {
 	name := sb.(*dockerSandbox).name
 	if out, _ := exec.Command("docker", "ps", "-q", "--filter", "name=^"+name+"$").Output(); len(bytes.TrimSpace(out)) > 0 {
 		t.Errorf("container %s still running", name)
+	}
+}
+
+// TestCloneExtraEnv checks with a stand-in docker CLI that ExtraEnv reaches
+// the clone container by name only, and that a proxy password in it is kept
+// out of the clone's error.
+func TestCloneExtraEnv(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "docker")
+	script := `#!/bin/sh
+[ "$1" = run ] || exit 0
+echo "$@" > '` + dir + `/args'
+echo "$HTTPS_PROXY" > '` + dir + `/proxy'
+echo "fatal: Invalid proxy URL '$HTTPS_PROXY'" >&2
+exit 128
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proxy := "http://user:proxy-password@proxy:3128"
+	d := &Docker{Binary: bin, ExtraEnv: map[string]string{"HTTPS_PROXY": proxy}}
+	_, err := d.Prepare(context.Background(), Job{ID: "x", Image: "zenith:test", CloneURL: "https://github.com/acme/demo.git", BaseBranch: "main"})
+	if err == nil || !strings.Contains(err.Error(), "Invalid proxy URL") || strings.Contains(err.Error(), "proxy-password") {
+		t.Errorf("Prepare = %v", err)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	if !strings.Contains(string(args), "-e HTTPS_PROXY ") || strings.Contains(string(args), "proxy-password") {
+		t.Errorf("docker arguments = %q", args)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "proxy")); strings.TrimSpace(string(got)) != proxy {
+		t.Errorf("HTTPS_PROXY = %q", got)
 	}
 }
 

@@ -164,3 +164,13 @@ func TestExecutorSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyEnv(t *testing.T) {
+	vars := map[string]string{"HTTPS_PROXY": "http://proxy:3128", "no_proxy": ".internal", "HTTP_PROXY": "http://unlisted:3128",
+		"AWS_SECRET_ACCESS_KEY": "aws-secret"}
+	sb := Sandbox{PassEnv: []string{"AWS_SECRET_ACCESS_KEY", "HTTPS_PROXY", "NO_PROXY", "no_proxy"}}
+	want := map[string]string{"HTTPS_PROXY": "http://proxy:3128", "no_proxy": ".internal"}
+	if got := sb.ProxyEnv(env(vars)); !reflect.DeepEqual(got, want) {
+		t.Errorf("ProxyEnv = %v, want %v (listed, set proxy variables only)", got, want)
+	}
+}

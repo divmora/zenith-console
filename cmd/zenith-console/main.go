@@ -101,7 +101,9 @@ func serve(log *slog.Logger) error {
 		return err
 	}
 	sb := cfg.Sandbox
-	var exec executor.Executor = &executor.Docker{Binary: sb.Docker, Network: sb.Network, CPUs: sb.CPUs, Memory: sb.Memory, PIDs: sb.PIDs}
+	proxyEnv := sb.ProxyEnv(os.Getenv)
+	var exec executor.Executor = &executor.Docker{Binary: sb.Docker, Network: sb.Network, CPUs: sb.CPUs, Memory: sb.Memory, PIDs: sb.PIDs,
+		ExtraEnv: proxyEnv}
 	if sb.Executor == "kubernetes" {
 		k, err := executor.NewKubernetes(sb.Kube.Kubeconfig)
 		if err != nil {
@@ -109,6 +111,7 @@ func serve(log *slog.Logger) error {
 		}
 		k.Namespace, k.ServiceAccount, k.CPU, k.Memory = sb.Kube.Namespace, sb.Kube.ServiceAccount, sb.CPUs, sb.Memory
 		k.EphemeralStorage, k.NodeSelector, k.MaxLifetime = sb.Kube.EphemeralStorage, sb.Kube.NodeSelector, sb.TaskTimeout+15*time.Minute
+		k.ExtraEnv = proxyEnv
 		exec = k
 		if !lic.Has(license.Kubernetes) {
 			log.Warn("the Kubernetes executor needs a Divmora licence with the kubernetes feature: tasks will not start until one is installed")
