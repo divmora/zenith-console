@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -44,6 +46,28 @@ func TestModelsAPI(t *testing.T) {
 	e.do(t, "GET", "/api/v1/models", nil, &list)
 	if list.Default != "qwen" || len(list.Profiles) != 2 || list.Profiles[1].BaseURL != "https://llm.example.com/v1" || list.Profiles[1].KeySet || len(list.Providers) < 10 {
 		t.Errorf("models = %+v", list)
+	}
+	// Cache prices are optional: left out, they stay unset; 0 is a price.
+	for _, c := range []struct {
+		body, want string
+	}{
+		{`{"provider":"bedrock","model":"qwen.q","input_price":0.5,"cached_input_price":0,"cache_write_price":0.6}`, "0 0.6"},
+		{`{"provider":"bedrock","model":"qwen.q","input_price":0.5,"cached_input_price":null}`, "unset unset"},
+	} {
+		var body, got map[string]any
+		_ = json.Unmarshal([]byte(c.body), &body)
+		if code := e.do(t, "PUT", "/api/v1/models/qwen", body, &got); code != 200 {
+			t.Fatalf("put %s: %d", c.body, code)
+		}
+		show := func(k string) string {
+			if v, ok := got[k]; ok {
+				return fmt.Sprint(v)
+			}
+			return "unset"
+		}
+		if s := show("cached_input_price") + " " + show("cache_write_price"); s != c.want {
+			t.Errorf("put %s: cache prices %q, want %q", c.body, s, c.want)
+		}
 	}
 	if code := e.do(t, "PUT", "/api/v1/models", map[string]any{"default": "work", "fallback": []string{"qwen"}}, nil); code != 200 {
 		t.Errorf("set choice: %d", code)

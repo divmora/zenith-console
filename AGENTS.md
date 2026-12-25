@@ -72,8 +72,9 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
 - **Models:** keys are named (`api_key_env`), never stored; only provider key names or `ZENITH_MODEL_KEY_*` are
   allowed. In the sandbox a key goes under the provider's own variable. zenith reads one set of variables per
   provider, so fallbacks of one provider with other settings are left out (`Resolved.Skipped`).
-- **Usage and budgets:** usage is zenith's own count from the result (whole task), stored per task; cost uses the
-  prices of the profile whose spec ran. Budgets (`budgets` feature) are checked before a task starts; what is left
+- **Usage and budgets:** usage is zenith's own count from the result (whole task), stored per task; so is the
+  cost, at the profiles' prices (`Resolved.Prices`, passed as `--price`). Never work the cost out from the totals:
+  they don't say which model's calls were cached. Budgets (`budgets` feature) are checked before a task starts; what is left
   goes to zenith as `--max-tokens`. A usage read error lets the task run, as in code-review-console.
 - **Schedules** (`schedules` feature): cron in UTC via robfig/cron (five fields or descriptors, at most hourly);
   `ClaimDueSchedule` moves the next run inside a `FOR UPDATE SKIP LOCKED` transaction, so instances never double-run;

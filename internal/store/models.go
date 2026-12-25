@@ -8,17 +8,21 @@ import (
 // ModelProfile is a model tasks can run with. The key is never stored:
 // APIKeyEnv names the console's environment variable that holds it.
 type ModelProfile struct {
-	Name        string    `json:"name"`
-	Provider    string    `json:"provider"`
-	Model       string    `json:"model"`
-	APIKeyEnv   string    `json:"api_key_env,omitempty"`
-	BaseURL     string    `json:"base_url,omitempty"`
-	Region      string    `json:"region,omitempty"`
-	InputPrice  float64   `json:"input_price"`  // USD per million input tokens
-	OutputPrice float64   `json:"output_price"` // USD per million output tokens
-	CreatedBy   string    `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Name        string  `json:"name"`
+	Provider    string  `json:"provider"`
+	Model       string  `json:"model"`
+	APIKeyEnv   string  `json:"api_key_env,omitempty"`
+	BaseURL     string  `json:"base_url,omitempty"`
+	Region      string  `json:"region,omitempty"`
+	InputPrice  float64 `json:"input_price"`  // USD per million input tokens
+	OutputPrice float64 `json:"output_price"` // USD per million output tokens
+	// Prices of input tokens read from and written to a prompt cache, in
+	// USD per million; nil = the input price.
+	CachedInputPrice *float64  `json:"cached_input_price,omitempty"`
+	CacheWritePrice  *float64  `json:"cache_write_price,omitempty"`
+	CreatedBy        string    `json:"created_by"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // Spec is the zenith model spec, provider:model.

@@ -485,11 +485,12 @@ func (p *Postgres) DeleteDeliveriesBefore(ctx context.Context, before time.Time)
 	return int(tag.RowsAffected()), nil
 }
 
-const profileCols = `name, provider, model, api_key_env, base_url, region, input_price, output_price, created_by, created_at, updated_at`
+const profileCols = `name, provider, model, api_key_env, base_url, region, input_price, output_price, cached_input_price, cache_write_price, created_by, created_at, updated_at`
 
 func scanProfile(row pgx.Row) (ModelProfile, error) {
 	var m ModelProfile
-	err := row.Scan(&m.Name, &m.Provider, &m.Model, &m.APIKeyEnv, &m.BaseURL, &m.Region, &m.InputPrice, &m.OutputPrice, &m.CreatedBy, &m.CreatedAt, &m.UpdatedAt)
+	err := row.Scan(&m.Name, &m.Provider, &m.Model, &m.APIKeyEnv, &m.BaseURL, &m.Region, &m.InputPrice, &m.OutputPrice,
+		&m.CachedInputPrice, &m.CacheWritePrice, &m.CreatedBy, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ModelProfile{}, ErrNotFound
 	}
@@ -519,11 +520,13 @@ func (p *Postgres) GetModelProfile(ctx context.Context, name string) (ModelProfi
 
 func (p *Postgres) PutModelProfile(ctx context.Context, m ModelProfile) (ModelProfile, error) {
 	now := p.ts()
-	return scanProfile(p.pool.QueryRow(ctx, `INSERT INTO model_profiles (`+profileCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+	return scanProfile(p.pool.QueryRow(ctx, `INSERT INTO model_profiles (`+profileCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
 		ON CONFLICT (name) DO UPDATE SET provider = EXCLUDED.provider, model = EXCLUDED.model, api_key_env = EXCLUDED.api_key_env,
 			base_url = EXCLUDED.base_url, region = EXCLUDED.region, input_price = EXCLUDED.input_price, output_price = EXCLUDED.output_price,
+			cached_input_price = EXCLUDED.cached_input_price, cache_write_price = EXCLUDED.cache_write_price,
 			updated_at = EXCLUDED.updated_at
-		RETURNING `+profileCols, m.Name, m.Provider, m.Model, m.APIKeyEnv, m.BaseURL, m.Region, m.InputPrice, m.OutputPrice, m.CreatedBy, now))
+		RETURNING `+profileCols, m.Name, m.Provider, m.Model, m.APIKeyEnv, m.BaseURL, m.Region, m.InputPrice, m.OutputPrice,
+		m.CachedInputPrice, m.CacheWritePrice, m.CreatedBy, now))
 }
 
 func (p *Postgres) DeleteModelProfile(ctx context.Context, name string) error {

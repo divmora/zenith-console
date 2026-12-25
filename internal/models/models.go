@@ -16,6 +16,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/divmora/zenith-console/internal/store"
@@ -104,8 +105,8 @@ func Validate(p store.ModelProfile) error {
 		return fmt.Errorf("provider %q is not one of zenith's", p.Provider)
 	case !modelRe.MatchString(p.Model):
 		return errors.New("model: the provider's model ID, without spaces or commas")
-	case p.InputPrice < 0 || p.OutputPrice < 0:
-		return errors.New("prices cannot be negative")
+	case !validPrices(p):
+		return errors.New("prices are USD per million tokens and cannot be negative")
 	case p.Region != "" && (p.Provider != "bedrock" || !regionRe.MatchString(p.Region)):
 		return errors.New("region applies to Bedrock only, e.g. us-east-1")
 	case p.APIKeyEnv != "" && prov.KeyEnv == "":
@@ -239,6 +240,8 @@ type Resolved struct {
 	Env  map[string]string
 	// Primary is the first profile (zero for the legacy spec).
 	Primary store.ModelProfile
+	// Prices are zenith's --price values, one for each model with prices.
+	Prices []string
 	// Skipped are fallbacks left out because their variables clash with
 	// an earlier profile's (two endpoints for one provider).
 	Skipped []string
@@ -310,6 +313,9 @@ func (s *Service) Resolve(ctx context.Context, name string) (Resolved, error) {
 		if i == 0 {
 			r.Primary = p
 		}
+		if !slices.Contains(specs, p.Spec()) {
+			r.Prices = append(r.Prices, priceArgs(p)...)
+		}
 		specs = append(specs, p.Spec())
 	}
 	r.Spec = strings.Join(specs, ",")
@@ -331,9 +337,54 @@ func (s *Service) BySpec(ctx context.Context, spec string) (store.ModelProfile, 
 	return store.ModelProfile{}, false
 }
 
-// Cost is what tokens cost at the profile's prices, in USD.
-func Cost(p store.ModelProfile, inputTokens, outputTokens int64) float64 {
-	return (float64(inputTokens)*p.InputPrice + float64(outputTokens)*p.OutputPrice) / 1e6
+// PricesFor returns zenith's --price values for a chain of specs, from
+// the profiles that have them.
+func (s *Service) PricesFor(ctx context.Context, chain string) []string {
+	var out, seen []string
+	for spec := range strings.SplitSeq(chain, ",") {
+		if slices.Contains(seen, spec) {
+			continue
+		}
+		seen = append(seen, spec)
+		if p, ok := s.BySpec(ctx, spec); ok {
+			out = append(out, priceArgs(p)...)
+		}
+	}
+	return out
+}
+
+// maxPrice is the highest price zenith accepts.
+const maxPrice = 1e9
+
+func validPrices(p store.ModelProfile) bool {
+	for _, v := range []float64{p.InputPrice, p.OutputPrice, cachePrice(p, p.CachedInputPrice), cachePrice(p, p.CacheWritePrice)} {
+		if v < 0 || v > maxPrice {
+			return false
+		}
+	}
+	return true
+}
+
+// cachePrice is a cache price of p: the input price unless set.
+func cachePrice(p store.ModelProfile, v *float64) float64 {
+	if v == nil {
+		return p.InputPrice
+	}
+	return *v
+}
+
+// priceArgs is p's --price value, SPEC=INPUT,CACHED_INPUT,CACHE_WRITE,OUTPUT;
+// none when p has no prices, so zenith doesn't report its use as free.
+func priceArgs(p store.ModelProfile) []string {
+	prices := []float64{p.InputPrice, cachePrice(p, p.CachedInputPrice), cachePrice(p, p.CacheWritePrice), p.OutputPrice}
+	if !slices.ContainsFunc(prices, func(v float64) bool { return v != 0 }) {
+		return nil
+	}
+	vals := make([]string, len(prices))
+	for i, v := range prices {
+		vals[i] = strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	return []string{p.Spec() + "=" + strings.Join(vals, ",")}
 }
 
 func clashes(a, b map[string]string) bool {

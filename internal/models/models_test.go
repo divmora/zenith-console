@@ -100,7 +100,42 @@ func TestResolve(t *testing.T) {
 		!s.KeySet(store.ModelProfile{Provider: "ollama"}) {
 		t.Error("KeySet")
 	}
-	if c := Cost(store.ModelProfile{InputPrice: 0.5, OutputPrice: 2}, 2_000_000, 500_000); c != 2.0 {
-		t.Errorf("Cost = %v", c)
+}
+
+func TestPrices(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	s := &Service{Store: st, Getenv: func(string) string { return "" }}
+	usd := func(v float64) *float64 { return &v }
+	for _, p := range []store.ModelProfile{
+		{Name: "claude", Provider: "anthropic", Model: "c", InputPrice: 3, OutputPrice: 15, CachedInputPrice: usd(0.3), CacheWritePrice: usd(3.75)},
+		{Name: "free-cache", Provider: "openai", Model: "g", InputPrice: 0.0000005, OutputPrice: 2, CachedInputPrice: usd(0)},
+		{Name: "plain", Provider: "bedrock", Model: "q:0", InputPrice: 0.5, OutputPrice: 2},
+		{Name: "unpriced", Provider: "ollama", Model: "l"},
+	} {
+		if err := Validate(p); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = st.PutModelProfile(ctx, p)
+	}
+	if err := s.SetChoice(ctx, Choice{Default: "claude", Fallback: []string{"free-cache", "plain", "unpriced"}}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"anthropic:c=3,0.3,3.75,15", "openai:g=0.0000005,0,0.0000005,2", "bedrock:q:0=0.5,0.5,0.5,2"}
+	r, err := s.Resolve(ctx, "")
+	if err != nil || !slices.Equal(r.Prices, want) {
+		t.Errorf("Resolve prices = %q, %v", r.Prices, err)
+	}
+	if got := s.PricesFor(ctx, r.Spec+",anthropic:c,openai:gone"); !slices.Equal(got, want) {
+		t.Errorf("PricesFor = %q", got)
+	}
+	for name, p := range map[string]store.ModelProfile{
+		"negative cached": {Name: "x", Provider: "openai", Model: "m", CachedInputPrice: usd(-1)},
+		"negative write":  {Name: "x", Provider: "openai", Model: "m", CacheWritePrice: usd(-1)},
+		"over zenith's":   {Name: "x", Provider: "openai", Model: "m", InputPrice: 2e9},
+	} {
+		if Validate(p) == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 }

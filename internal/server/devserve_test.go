@@ -88,7 +88,7 @@ func TestDevServe(t *testing.T) {
 	}}
 	ms := &models.Service{Store: st, Getenv: func(k string) string { return vars[k] }}
 	_, _ = st.PutModelProfile(ctx, store.ModelProfile{Name: "qwen-coder", Provider: "bedrock", Model: "qwen.qwen3-coder-next", Region: "us-east-1", InputPrice: 0.45, OutputPrice: 1.8, CreatedBy: "asha@example.com"})
-	_, _ = st.PutModelProfile(ctx, store.ModelProfile{Name: "claude", Provider: "anthropic", Model: "claude-sonnet-5-5", InputPrice: 3, OutputPrice: 15, CreatedBy: "asha@example.com"})
+	_, _ = st.PutModelProfile(ctx, store.ModelProfile{Name: "claude", Provider: "anthropic", Model: "claude-sonnet-5-5", InputPrice: 3, OutputPrice: 15, CachedInputPrice: new(0.3), CacheWritePrice: new(3.75), CreatedBy: "asha@example.com"})
 	_, _ = st.PutModelProfile(ctx, store.ModelProfile{Name: "gateway", Provider: "openai-compatible", Model: "kimi-k2.5", APIKeyEnv: "ZENITH_MODEL_KEY_GATEWAY", BaseURL: "https://llm.internal.example.com/v1", CreatedBy: "asha@example.com"})
 	_ = ms.SetChoice(ctx, models.Choice{Default: "qwen-coder", Fallback: []string{"claude"}})
 	_ = tasks.SaveBudgets(ctx, st, tasks.Budgets{DailyTokens: 200000, RepoDailyTokens: 120000})

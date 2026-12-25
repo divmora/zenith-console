@@ -87,12 +87,15 @@ The same through the API: `POST /api/v1/hosts`, `/repos` and `/tasks` (`approve_
 
 Admins add model profiles on the **Models** page: a name, zenith's provider and model ID, the variable holding the key
 (never the key itself), an optional endpoint (a gateway or a self-hosted model) or Bedrock region, and prices per
-million tokens. One profile is the default; others can follow it as fallbacks, which zenith tries in order. A task
+million tokens: input, output and, optionally, input read from and written to the provider's prompt cache (without
+them, cached tokens are charged at the input price). One profile is the default; others can follow it as fallbacks, which zenith tries in order. A task
 picks a profile or uses the default. The console passes the profile's key into the task's sandbox under the
 provider's own variable, where zenith reads it; the agent's commands never see it (zenith gives them a cleaned
 environment and its own process can't be read through `/proc`).
 
-**Usage** shows tokens and cost per repository, as zenith counted them. With a licence that has `budgets`, admins set
+**Usage** shows tokens and cost per repository, as zenith counted them: the console passes the profiles' prices to
+zenith (`--price`), which charges each call at the prices of the model that answered. Calls of a model without prices
+count as 0. The pull requests zenith opens then name the task's cost next to its tokens. With a licence that has `budgets`, admins set
 daily token budgets (UTC) for all repositories and for each repository: a task that would start over a budget doesn't
 start, and a running one is given what is left (`--max-tokens`).
 
