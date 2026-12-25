@@ -40,7 +40,7 @@ func setup(t *testing.T, lic *license.Manager, vars map[string]string) *env {
 	fake := &executortest.Fake{}
 	r := &Runner{Store: st, Exec: fake, Lic: lic, Log: quiet, Getenv: func(k string) string { return vars[k] },
 		Cfg: Config{Image: "zenith:test", DefaultModel: "bedrock:m1", PassEnv: []string{"AWS_REGION", "AWS_PROFILE"},
-			TaskTimeout: time.Minute, Poll: 20 * time.Millisecond, HeartbeatEvery: 20 * time.Millisecond}}
+			TaskTimeout: time.Minute, CloneDepth: 7, Poll: 20 * time.Millisecond, HeartbeatEvery: 20 * time.Millisecond}}
 	return &env{r: r, st: st, fake: fake, repo: repo, host: h}
 }
 

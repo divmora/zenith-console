@@ -33,6 +33,7 @@ type Config struct {
 	DefaultModel   string
 	PassEnv        []string
 	TaskTimeout    time.Duration
+	CloneDepth     int // commits of history in a sandbox's clone (0 = all)
 	MaxConcurrency int // on top of the licence limit; 0 = the licence limit only
 	MaxDiffBytes   int
 	MaxBundleBytes int
@@ -335,7 +336,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	if t.ResumeAction == "" {
 		r.NotifyIssue(t, "created")
 	}
-	sb, err := r.Exec.Prepare(ctx, target.job(t.ID, t))
+	sb, err := r.Exec.Prepare(ctx, r.job(t.ID, t, target, cp.BaseSHA))
 	if err != nil {
 		prepareFailed(err)
 		return
@@ -498,8 +499,11 @@ type target struct {
 	header   string
 }
 
-func (g target) job(id string, t store.Task) executor.Job {
-	return executor.Job{ID: id, Image: t.Image, CloneURL: g.cloneURL, AuthHeader: g.header, BaseBranch: t.BaseBranch}
+// job is the sandbox for one step of t. commit is the commit the step
+// builds on ("" = the branch's tip).
+func (r *Runner) job(id string, t store.Task, g target, commit string) executor.Job {
+	return executor.Job{ID: id, Image: t.Image, CloneURL: g.cloneURL, AuthHeader: g.header, BaseBranch: t.BaseBranch,
+		Depth: r.Cfg.CloneDepth, Commit: commit}
 }
 
 // target looks up the task's code host and its token.

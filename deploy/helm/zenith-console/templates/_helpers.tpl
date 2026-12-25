@@ -176,6 +176,8 @@ Fail early on values that would start a console that can't work.
 {{- end }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_KUBE_NODE_SELECTOR" "value" (join "," $selector)) }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_TASK_TIMEOUT" "value" .taskTimeout) }}
+- name: ZENITH_CONSOLE_CLONE_DEPTH
+  value: {{ .cloneDepth | int | quote }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_MAX_CONCURRENCY" "value" (int .maxConcurrency)) }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_SANDBOX_PASS_ENV" "value" (join "," .passEnv)) }}
 {{- end }}

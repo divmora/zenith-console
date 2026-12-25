@@ -113,17 +113,18 @@ func TestSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Sandbox.Image != DefaultImage || c.Sandbox.Docker != "docker" || c.Sandbox.TaskTimeout != DefaultTaskTimeout ||
-		c.Sandbox.PIDs != DefaultPIDs || c.Sandbox.MaxConcurrency != 0 {
+		c.Sandbox.PIDs != DefaultPIDs || c.Sandbox.MaxConcurrency != 0 || c.Sandbox.CloneDepth != DefaultCloneDepth {
 		t.Errorf("sandbox defaults: %+v", c.Sandbox)
 	}
 	m := valid()
 	m["ZENITH_CONSOLE_SANDBOX_PASS_ENV"] = "AWS_REGION, ZENITH_MODEL"
 	m["ZENITH_CONSOLE_MAX_CONCURRENCY"] = "3"
 	m["ZENITH_CONSOLE_TASK_TIMEOUT"] = "30m"
+	m["ZENITH_CONSOLE_CLONE_DEPTH"] = "0"
 	if c, err = Load(env(m)); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Sandbox.PassEnv) != 2 || c.Sandbox.MaxConcurrency != 3 || c.Sandbox.TaskTimeout != 30*time.Minute {
+	if len(c.Sandbox.PassEnv) != 2 || c.Sandbox.MaxConcurrency != 3 || c.Sandbox.TaskTimeout != 30*time.Minute || c.Sandbox.CloneDepth != 0 {
 		t.Errorf("sandbox overrides: %+v", c.Sandbox)
 	}
 	for _, bad := range []map[string]string{
@@ -131,6 +132,7 @@ func TestSandbox(t *testing.T) {
 		{"ZENITH_CONSOLE_SANDBOX_PASS_ENV": "A-B"},
 		{"ZENITH_CONSOLE_MAX_CONCURRENCY": "-1"},
 		{"ZENITH_CONSOLE_TASK_TIMEOUT": "10s"},
+		{"ZENITH_CONSOLE_CLONE_DEPTH": "-1"},
 	} {
 		m := valid()
 		for k, v := range bad {

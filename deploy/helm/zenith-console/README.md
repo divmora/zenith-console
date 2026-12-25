@@ -84,6 +84,7 @@ keys. To try the chart without a database of your own, set `postgresql.enabled: 
 | `sandboxes.serviceAccount.*` | created | account of sandbox pods: no permissions, no token; carries `imagePullSecrets` |
 | `sandboxes.cpu`, `memory`, `ephemeralStorage`, `nodeSelector` | `2`, `4g`, `10Gi`, `{}` | per sandbox |
 | `sandboxes.taskTimeout`, `maxConcurrency`, `passEnv` | `1h`, `0`, `[]` | |
+| `sandboxes.cloneDepth` | `50` | commits of history each sandbox clones; `0` clones all of it |
 | `sandboxes.networkPolicy.*` | no ingress | `restrictEgress`, `blockedCidrs` (IPv4), `blockedIpv6Cidrs`, `extraEgress` |
 | `service.*`, `ingress.*` | ClusterIP :80, off | `ingress.host` defaults to the host of `console.publicUrl` |
 | `resources`, `podSecurityContext`, `securityContext`, scheduling, `extraEnv`, `extraVolumes`, probes | | read-only root filesystem, non-root |

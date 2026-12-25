@@ -121,7 +121,7 @@ func serve(log *slog.Logger) error {
 		Store: db, Lic: lic, Log: log,
 		Exec: exec,
 		Cfg: tasks.Config{Image: sb.Image, DefaultModel: sb.DefaultModel, PassEnv: sb.PassEnv,
-			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency},
+			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency, CloneDepth: sb.CloneDepth},
 		PublicURL: cfg.PublicURL,
 		Models:    &models.Service{Store: db, Getenv: os.Getenv, LegacySpec: sb.DefaultModel},
 	}

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -24,6 +25,47 @@ type Job struct {
 	CloneURL   string // https://host/owner/name.git
 	AuthHeader string // "Authorization: Basic ..." for the clone; "" for public repositories
 	BaseBranch string
+	// Depth is how many commits of the branch's history to clone (0 = all).
+	Depth int
+	// Commit is a commit the task needs, such as the one a plan was made
+	// at ("" = the branch's tip will do). A shallow clone that lacks it
+	// fetches more of the branch. It stays missing when it is no longer on
+	// the branch: using it is up to the caller.
+	Commit string
+}
+
+// cloneScript clones the branch. It runs in one step, so fetching more
+// history has the same environment (the host token, the proxy) as the
+// clone. Only the branch is ever fetched, never the commit by its SHA: a
+// host still serves commits that were force-pushed away.
+const cloneScript = `set -e
+url=$1 branch=$2 depth=$3 commit=$4 dir=$5
+if [ "$depth" -eq 0 ]; then
+	exec git clone --quiet --no-tags --single-branch --branch "$branch" -- "$url" "$dir"
+fi
+git clone --quiet --no-tags --single-branch --depth "$depth" --branch "$branch" -- "$url" "$dir"
+[ -n "$commit" ] || exit 0
+cd "$dir"
+enough() {
+	git merge-base --is-ancestor "$commit" HEAD 2>/dev/null ||
+		[ "$(git rev-parse --is-shallow-repository)" = false ]
+}
+enough || git fetch --quiet --no-tags --depth "$((depth * 10))" origin "$branch"
+enough || git fetch --quiet --no-tags --unshallow origin "$branch"
+`
+
+// cloneArgs are the arguments for sh that clone the job's repository into
+// dir.
+func cloneArgs(job Job, dir string) ([]string, error) {
+	if err := safeRef(job.BaseBranch); err != nil {
+		return nil, err
+	}
+	if job.Commit != "" {
+		if err := safeRef(job.Commit); err != nil {
+			return nil, err
+		}
+	}
+	return []string{"-c", cloneScript, "clone", job.CloneURL, job.BaseBranch, strconv.Itoa(max(job.Depth, 0)), job.Commit, dir}, nil
 }
 
 // Executor creates sandboxes.

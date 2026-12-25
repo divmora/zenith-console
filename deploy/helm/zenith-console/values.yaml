@@ -125,6 +125,9 @@ sandboxes:
   nodeSelector: {}
   # How long a task may run, e.g. 2h. Empty: the console's default (1h).
   taskTimeout: ""
+  # How many commits of history each sandbox clones. 0: all of them (slower on a
+  # large repository, but the agent can then use all of git log and git blame).
+  cloneDepth: 50
   # Cap on tasks at once, on top of the licence. 0: the licence's limit only.
   maxConcurrency: 0
   # Names of console environment variables copied into the agent's sandbox, for

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/divmora/zenith/pkg/protocol"
+
 	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/store"
 )
@@ -77,12 +79,18 @@ func (r *Runner) publish(parent context.Context, t store.Task, o PublishOptions)
 	if err != nil {
 		return failed("the task's commit was not kept: %v", err)
 	}
+	// The bundle holds only the task's own commits, so the clone needs the
+	// commit they start from.
+	var res protocol.Result
+	if err := json.Unmarshal(t.Result, &res); err != nil {
+		return failed("the task's result is not valid: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(parent, publishTimeout)
 	defer cancel()
 	if t.Image == "" {
 		t.Image = r.Cfg.Image
 	}
-	sb, err := r.Exec.Prepare(ctx, g.job(t.ID+"-publish", t))
+	sb, err := r.Exec.Prepare(ctx, r.job(t.ID+"-publish", t, g, res.BaseSHA))
 	if err != nil {
 		return failed("could not prepare the publish sandbox: %v", redactToken(err.Error(), g))
 	}

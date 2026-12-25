@@ -39,6 +39,7 @@ sandboxes:
     workload: agents
     kubernetes.io/arch: amd64
   taskTimeout: 2h
+  cloneDepth: 0
   maxConcurrency: 4
   passEnv: [GOPROXY]
   networkPolicy:

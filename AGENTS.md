@@ -59,6 +59,9 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
   (`Sandbox.ProxyEnv`) also go to the clone and publishing. Publishing is a separate sandbox (`<task>-publish`) where
   `zenith publish` gets the token as `ZENITH_GITHUB_TOKEN`/`ZENITH_GITLAB_TOKEN`, after the agent finished. Values
   travel through the docker client's environment, never its arguments.
+- **Clones are shallow** (`CLONE_DEPTH`): a step that builds on an older commit names it in `Job.Commit`, and the clone
+  step fetches more of the branch until it has it. Never fetch that commit by SHA: a commit force-pushed off the
+  branch must stay missing, so its history isn't published again.
 - **Plan review:** `run --approve-plan --checkpoint /workspace/checkpoint.json`; on exit 10 the runner reads the
   checkpoint out and stores it. Approve/feedback queues the task again; the next sandbox checks out the checkpoint's
   base commit, writes the checkpoint back and runs `zenith resume`. zenith numbers events from 1 per invocation: the
