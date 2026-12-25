@@ -29,7 +29,7 @@ secret:
     GITHUB_TOKEN: ghp_ci
     ANTHROPIC_API_KEY: sk-ant-ci
 sandboxes:
-  image: registry.example.com/zenith:0.4.0
+  image: registry.example.com/zenith:0.4.2
   namespace: zenith-sandboxes
   createNamespace: true
   cpu: "4"

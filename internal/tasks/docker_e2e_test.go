@@ -43,7 +43,7 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	}
 	base := os.Getenv("ZENITH_CONSOLE_TEST_IMAGE")
 	if base == "" {
-		base = "ghcr.io/divmora/zenith:0.4.0"
+		base = "ghcr.io/divmora/zenith:0.4.2"
 	}
 	ctx := context.Background()
 	dir := t.TempDir()

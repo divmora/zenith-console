@@ -132,7 +132,7 @@ sandboxes:
   maxConcurrency: 0
   # Names of console environment variables copied into the agent's sandbox, for
   # example GOPROXY. The proxy variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY)
-  # also reach the clone. Model keys don't belong here: model profiles pass them.
+  # also reach the clone and publishing. Model keys don't belong here: model profiles pass them.
   passEnv: []
   networkPolicy:
     # Sandboxes accept no connections.

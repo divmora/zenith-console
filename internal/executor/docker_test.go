@@ -68,7 +68,7 @@ func TestDockerRunsZenith(t *testing.T) {
 	}
 	image := os.Getenv("ZENITH_CONSOLE_TEST_IMAGE")
 	if image == "" {
-		image = "ghcr.io/divmora/zenith:0.4.0"
+		image = "ghcr.io/divmora/zenith:0.4.2"
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -173,7 +173,7 @@ func TestDockerCancel(t *testing.T) {
 	}
 	image := os.Getenv("ZENITH_CONSOLE_TEST_IMAGE")
 	if image == "" {
-		image = "ghcr.io/divmora/zenith:0.4.0"
+		image = "ghcr.io/divmora/zenith:0.4.2"
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
