@@ -15,6 +15,7 @@ import (
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/config"
 	"github.com/divmora/zenith-console/internal/ee/license"
+	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
 )
@@ -315,7 +316,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.
 	case in.Persona != "" && !personaRE.MatchString(in.Persona):
 		badRequest(w, "persona must be a persona name such as sentinel")
 		return
-	case in.Model != "" && !personaRE.MatchString(in.Model) && !modelRE.MatchString(in.Model):
+	case in.Model != "" && !models.ValidName(in.Model) && !modelRE.MatchString(in.Model):
 		badRequest(w, "model must be the name of a model profile")
 		return
 	case in.BaseBranch != "" && !validBranch(in.BaseBranch):

@@ -91,11 +91,14 @@ var (
 	regionRe = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-\d$`)
 )
 
+// ValidName reports whether a profile can be saved under name.
+func ValidName(name string) bool { return nameRe.MatchString(name) }
+
 // Validate checks a profile before it is saved.
 func Validate(p store.ModelProfile) error {
 	prov, ok := ProviderByName(p.Provider)
 	switch {
-	case !nameRe.MatchString(p.Name):
+	case !ValidName(p.Name):
 		return errors.New("name: lower-case letters, digits, '.', '_' or '-', up to 41 characters")
 	case !ok:
 		return fmt.Errorf("provider %q is not one of zenith's", p.Provider)

@@ -64,6 +64,18 @@ func TestModelsAPI(t *testing.T) {
 	if code := e.do(t, "POST", "/api/v1/tasks", map[string]any{"repo_id": repo.ID, "task": "x", "model": "qwen"}, &tk); code != http.StatusCreated || tk.Model != "qwen" {
 		t.Errorf("task with a model: %d %+v", code, tk)
 	}
+	// Any name a profile can be saved under starts a task.
+	for _, name := range []string{"haiku-5.5", "qwen_coder", "4o-mini"} {
+		if code := put(name, map[string]any{"provider": "openai", "model": "m"}); code != http.StatusOK {
+			t.Errorf("put %s: %d", name, code)
+		}
+		if code := e.do(t, "POST", "/api/v1/tasks", map[string]any{"repo_id": repo.ID, "task": "x", "model": name}, &tk); code != http.StatusCreated || tk.Model != name {
+			t.Errorf("task with model %s: %d %+v", name, code, tk)
+		}
+	}
+	if code := e.do(t, "POST", "/api/v1/tasks", map[string]any{"repo_id": repo.ID, "task": "x", "model": "Not a name"}, nil); code != http.StatusBadRequest {
+		t.Errorf("malformed model: %d", code)
+	}
 
 	// Members read models, but can't change them.
 	e.signIn(t, "dev@example.com")
