@@ -1,0 +1,85 @@
+{{- if .Values.sandboxes.createNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "zc.sandboxNamespace" . }}
+  labels:
+    {{- include "zc.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+---
+{{- end }}
+{{- if .Values.rbac.create }}
+# What the Kubernetes executor needs in the sandboxes' namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "zc.fullname" . }}-sandboxes
+  namespace: {{ include "zc.sandboxNamespace" . }}
+  labels:
+    {{- include "zc.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "delete"]
+  # exec: WebSocket (GET) and SPDY (POST) clients.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "zc.fullname" . }}-sandboxes
+  namespace: {{ include "zc.sandboxNamespace" . }}
+  labels:
+    {{- include "zc.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "zc.fullname" . }}-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "zc.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+{{- with .Values.sandboxes.networkPolicy }}
+{{- if .enabled }}
+# Sandbox pods carry app.kubernetes.io/managed-by: zenith-console (the
+# console sets it; the chart's own resources say Helm).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "zc.fullname" $ }}-sandboxes
+  namespace: {{ include "zc.sandboxNamespace" $ }}
+  labels:
+    {{- include "zc.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: zenith-console
+  {{- if .restrictEgress }}
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        {{- toYaml (list .dnsSelector) | nindent 8 }}
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with .blockedCidrs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+      ports:
+        - { port: 443, protocol: TCP }
+    {{- with .extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- else }}
+  policyTypes: ["Ingress"]
+  {{- end }}
+{{- end }}
+{{- end }}

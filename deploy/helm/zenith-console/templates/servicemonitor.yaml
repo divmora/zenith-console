@@ -1,0 +1,29 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "zc.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "zc.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "zc.consoleSelectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      authorization:
+        credentials:
+          {{- if .Values.serviceMonitor.bearerTokenSecret.name }}
+          name: {{ .Values.serviceMonitor.bearerTokenSecret.name }}
+          key: {{ .Values.serviceMonitor.bearerTokenSecret.key }}
+          {{- else }}
+          name: {{ include "zc.secretName" . }}
+          key: ZENITH_CONSOLE_METRICS_TOKEN
+          {{- end }}
+{{- end }}

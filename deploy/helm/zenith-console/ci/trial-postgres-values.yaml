@@ -1,0 +1,19 @@
+# Trial install: the bundled PostgreSQL and an Ingress.
+console:
+  publicUrl: https://zenith.example.com
+oidc:
+  issuer: https://accounts.google.com
+  adminEmails: [admin@example.com]
+secret:
+  oidcClientId: client-id
+  oidcClientSecret: client-secret
+ingress:
+  enabled: true
+  className: nginx
+  tls:
+    - secretName: zenith-tls
+      hosts: [zenith.example.com]
+postgresql:
+  enabled: true
+  auth:
+    password: ci-password

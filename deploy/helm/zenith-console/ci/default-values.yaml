@@ -1,0 +1,10 @@
+# The minimum: an external database, the public URL and sign-in.
+console:
+  publicUrl: https://zenith.example.com
+oidc:
+  issuer: https://accounts.google.com
+  adminEmails: [admin@example.com]
+secret:
+  databaseUrl: postgres://console:secret@db.example.com:5432/console?sslmode=require
+  oidcClientId: client-id
+  oidcClientSecret: client-secret
