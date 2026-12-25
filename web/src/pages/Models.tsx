@@ -149,14 +149,11 @@ export default function ModelsPage() {
 
 function Prices({ profile: p }: { profile: ModelProfile }) {
   if (!p.input_price && !p.output_price && !p.cached_input_price && !p.cache_write_price) return <span className="text-muted-foreground">not set</span>;
-  const cache = [
-    p.cached_input_price !== undefined && `$${p.cached_input_price} cached`,
-    p.cache_write_price !== undefined && `$${p.cache_write_price} cache write`,
-  ].filter(Boolean);
   return (
     <>
       ${p.input_price} in · ${p.output_price} out
-      {cache.length > 0 && <span className="block text-muted-foreground">{cache.join(" · ")}</span>}
+      {p.cached_input_price !== undefined && <span className="block text-muted-foreground">${p.cached_input_price} cached</span>}
+      {p.cache_write_price !== undefined && <span className="block text-muted-foreground">${p.cache_write_price} cache write</span>}
     </>
   );
 }
