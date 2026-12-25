@@ -29,11 +29,14 @@ import (
 
 // Config is how tasks run.
 type Config struct {
-	Image          string
-	DefaultModel   string
-	PassEnv        []string
-	TaskTimeout    time.Duration
-	CloneDepth     int // commits of history in a sandbox's clone (0 = all)
+	Image        string
+	DefaultModel string
+	PassEnv      []string
+	TaskTimeout  time.Duration
+	CloneDepth   int // commits of history in a sandbox's clone (0 = all)
+	// EgressLimited: the executor limits sandboxes to an egress allowlist,
+	// which needs the egress feature.
+	EgressLimited  bool
 	MaxConcurrency int // on top of the licence limit; 0 = the licence limit only
 	MaxDiffBytes   int
 	MaxBundleBytes int
@@ -590,12 +593,21 @@ func costUSD(u protocol.Usage) float64 {
 	return sum
 }
 
-// executorAllowed checks the licence for paid executors: Kubernetes needs
-// the kubernetes feature (checked per task, so a key that ends stops new
-// tasks, not running ones).
+// executorAllowed checks the licence for how sandboxes are set up: the
+// Kubernetes executor and the egress allowlist are paid features (checked
+// per task, so a key that ends stops new tasks, not running ones). Tasks
+// never run without a configured allowlist instead: whoever set it relies on
+// it.
 func (r *Runner) executorAllowed() error {
 	if r.Exec.Name() == "kubernetes" {
-		return r.Lic.Require(license.Kubernetes)
+		if err := r.Lic.Require(license.Kubernetes); err != nil {
+			return err
+		}
+	}
+	if r.Cfg.EgressLimited {
+		if err := r.Lic.Require(license.Egress); err != nil {
+			return fmt.Errorf("%w; to run tasks without the allowlist, unset ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW", err)
+		}
 	}
 	return nil
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/divmora/zenith-console/internal/version"
 )
 
 func env(m map[string]string) func(string) string {
@@ -71,6 +73,9 @@ func TestErrors(t *testing.T) {
 		"short secret":  {map[string]string{"ZENITH_CONSOLE_SECRET": "short"}, "at least 32"},
 		"bad ttl":       {map[string]string{"ZENITH_CONSOLE_SESSION_TTL": "5s"}, "SESSION_TTL"},
 		"bad bool":      {map[string]string{"ZENITH_CONSOLE_OIDC_REQUIRE_EMAIL_VERIFIED": "maybe"}, "not true or false"},
+		"bad egress":    {map[string]string{"ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW": "github.com,https://x.example.com"}, "SANDBOX_EGRESS_ALLOW: \"https://x.example.com\""},
+		"empty egress":  {map[string]string{"ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW": ","}, "names no host"},
+		"host network":  {map[string]string{"ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW": "github.com", "ZENITH_CONSOLE_SANDBOX_NETWORK": "host"}, "SANDBOX_NETWORK=host"},
 		"missing file":  {map[string]string{"ZENITH_CONSOLE_LICENSE_FILE": "/nonexistent/key"}, "LICENSE_FILE"},
 	}
 	for name, tt := range tests {
@@ -174,5 +179,29 @@ func TestProxyEnv(t *testing.T) {
 	want := map[string]string{"HTTPS_PROXY": "http://proxy:3128", "no_proxy": ".internal"}
 	if got := sb.ProxyEnv(env(vars)); !reflect.DeepEqual(got, want) {
 		t.Errorf("ProxyEnv = %v, want %v (listed, set proxy variables only)", got, want)
+	}
+}
+
+func TestEgress(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Sandbox.EgressAllow.Empty() || c.Sandbox.EgressImage != "ghcr.io/divmora/zenith-console:"+version.Version {
+		t.Errorf("egress defaults: %+v", c.Sandbox)
+	}
+	m := valid()
+	m["ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW"] = "github.com, *.example.com"
+	m["ZENITH_CONSOLE_EGRESS_IMAGE"] = "registry.example.com/console:1"
+	if c, err = Load(env(m)); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Sandbox.EgressAllow.String(); got != "github.com,*.example.com" || c.Sandbox.EgressImage != "registry.example.com/console:1" {
+		t.Errorf("egress = %q from %q", got, c.Sandbox.EgressImage)
+	}
+	for v, want := range map[string]string{"0.4.0": "ghcr.io/divmora/zenith-console:0.4.0", "v0.4.0": "ghcr.io/divmora/zenith-console:0.4.0", "0.0.0-dev": "", "": ""} {
+		if got := releasedImage(v); got != want {
+			t.Errorf("releasedImage(%q) = %q", v, got)
+		}
 	}
 }

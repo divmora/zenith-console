@@ -97,3 +97,23 @@ func TestKubernetesNeedsTheFeature(t *testing.T) {
 		t.Errorf("licensed Kubernetes: %s %q", got.Status, got.Error)
 	}
 }
+
+func TestEgressAllowlistNeedsTheFeature(t *testing.T) {
+	e := setup(t, nil, nil)
+	e.r.Cfg.EgressLimited = true
+	tk := e.task(t, nil)
+	e.start(t)
+	got := e.wait(t, tk.ID, finished)
+	if got.Status != store.TaskError || !strings.Contains(got.Error, `"egress" feature`) || len(e.fake.JobsSeen()) != 0 {
+		t.Errorf("allowlist on the free core: %s %q, %d sandboxes", got.Status, got.Error, len(e.fake.JobsSeen()))
+	}
+	lic, _ := licensetest.Plan(t, "enterprise")
+	e2 := setup(t, lic, nil)
+	e2.r.Cfg.EgressLimited = true
+	e2.fake.Default = executortest.Script{Lines: [][]byte{resultEvent(1, "done", false)}}
+	tk2 := e2.task(t, nil)
+	e2.start(t)
+	if got := e2.wait(t, tk2.ID, finished); got.Status != store.TaskDone {
+		t.Errorf("licensed allowlist: %s %q", got.Status, got.Error)
+	}
+}

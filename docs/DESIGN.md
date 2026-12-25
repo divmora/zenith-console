@@ -58,7 +58,10 @@ features behind a Divmora licence key (license-go DIV1 tokens), split by feature
   re-signed, so keys never enter sandboxes) stays a later hardening option.
 - **No secrets in the workspace.** Clone tokens are removed before the agent runs; host tokens exist only in the
   publish step.
-- **Sandbox limits.** CPU, memory, process count and run time per task; network egress allowlist (paid).
+- **Sandbox limits.** CPU, memory, process count and run time per task; network egress allowlist (paid): a proxy
+  next to each sandbox (`zenith-console egress-proxy`, from the console's image) lets through the listed host names,
+  and the sandbox can reach only that proxy: an internal Docker network per task, or a NetworkPolicy the console
+  checks from inside the sandbox before using it.
 - **Sign-in.** OIDC only, as in code-review-console. Roles: admin, approver, member.
 - **Redaction.** zenith redacts results and events by default; the console keeps that default and never stores
   unredacted output.
@@ -96,6 +99,7 @@ internal/hosts/            GitHub App and GitLab: repos, issues, tokens, webhook
 internal/tasks/            task model, state machine, queue
 internal/executor/         docker and kubernetes (from code-review-console)
 internal/modelproxy/       per-task tokens, provider calls, cost accounting
+internal/egress/           the sandboxes' egress allowlist and its proxy
 internal/store/            PostgreSQL, migrations
 internal/ee/license/       licence key, features, grace (license-go)
 web/                       React UI, built into the binary

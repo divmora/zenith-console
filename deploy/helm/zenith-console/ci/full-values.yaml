@@ -51,6 +51,7 @@ sandboxes:
   cloneDepth: 0
   maxConcurrency: 4
   passEnv: [GOPROXY]
+  egressAllow: [github.com, api.github.com, "*.example.com", "registry.internal:8443"]
   networkPolicy:
     restrictEgress: true
     extraEgress:

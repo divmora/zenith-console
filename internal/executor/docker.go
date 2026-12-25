@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -26,6 +27,9 @@ import (
 //     limits.
 //   - Diff and Bundle: short-lived git containers on the volume.
 //   - Close: removes the containers and the volume.
+//
+// With Egress, the clone and zenith containers join a network of the task's
+// own that leads nowhere but to the task's egress proxy.
 type Docker struct {
 	Binary  string // docker CLI, default "docker"
 	Network string // docker network ("" = default bridge)
@@ -36,6 +40,10 @@ type Docker struct {
 	// variables, for example. Never credentials the agent or git shouldn't
 	// see; the values are kept out of clone errors.
 	ExtraEnv map[string]string
+	// Egress limits what sandboxes reach (nil = no limit). Network and the
+	// proxy variables in ExtraEnv are then the egress proxy's way out, not
+	// the sandbox's.
+	Egress *Egress
 }
 
 // Name is the executor's name.
@@ -51,7 +59,11 @@ type dockerSandbox struct {
 	job    Job
 	name   string // container and volume name
 	volume string
-	closed bool
+	// network and env (the proxy variables) of the clone and zenith
+	// containers.
+	network string
+	env     map[string]string
+	closed  bool
 }
 
 func (d *Docker) bin() string {
@@ -98,13 +110,27 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	if d.Egress != nil {
+		if err := d.Egress.check(job); err != nil {
+			return nil, err
+		}
+	}
 	name := "zc-" + safeName.ReplaceAllString(job.ID, "-")
-	s := &dockerSandbox{d: d, job: job, name: name, volume: name}
+	s := &dockerSandbox{d: d, job: job, name: name, volume: name, network: d.Network, env: d.ExtraEnv}
 	if out, err := d.cmd(ctx, nil, "volume", "create", "--label", "zenith-console.task="+job.ID, s.volume).CombinedOutput(); err != nil {
 		return nil, &RunError{Step: "create volume", Message: lastLine(string(out))}
 	}
+	if d.Egress != nil {
+		if err := s.startEgress(ctx); err != nil {
+			_ = s.Close(context.WithoutCancel(ctx))
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			return nil, err
+		}
+	}
 	env := map[string]string{"GIT_TERMINAL_PROMPT": "0"}
-	for k, v := range d.ExtraEnv {
+	for k, v := range s.env {
 		env[k] = v
 	}
 	n := 0
@@ -119,8 +145,8 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(n)
 	args := []string{"run", "--rm", "--name", name + "-clone", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
 		"-v", s.volume + ":/workspace", "--entrypoint", "sh"}
-	if d.Network != "" {
-		args = append(args, "--network", d.Network)
+	if s.network != "" {
+		args = append(args, "--network", s.network)
 	}
 	args = append(args, envFlags(env)...)
 	args = append(append(args, job.Image), clone...)
@@ -135,20 +161,76 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 	return s, nil
 }
 
+// egressAlias is the egress proxy's name on the task's network.
+const egressAlias = "egress-proxy"
+
+// minDockerForEgress is the first Docker Engine that can keep an internal
+// network's containers from the host itself (gateway mode "isolated").
+const minDockerForEgress = 28
+
+// startEgress creates the task's network and its proxy, and points the
+// sandbox at them.
+func (s *dockerSandbox) startEgress(ctx context.Context) error {
+	d := s.d
+	docker := func(env map[string]string, args ...string) (string, error) {
+		out, err := d.cmd(ctx, env, args...).CombinedOutput()
+		if err != nil {
+			return "", &RunError{Step: "egress proxy", Message: redactEnv(lastLine(string(out)), d.ExtraEnv)}
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	// An older engine ignores the gateway mode without a word.
+	v, err := docker(nil, "version", "--format", "{{.Server.Version}}")
+	if err != nil {
+		return err
+	}
+	major, _, _ := strings.Cut(v, ".")
+	if n, err := strconv.Atoi(major); err != nil || n < minDockerForEgress {
+		return &RunError{Step: "egress proxy", Message: fmt.Sprintf("the egress allowlist needs Docker Engine %d or newer, this one is %q", minDockerForEgress, v)}
+	}
+	label := "zenith-console.task=" + s.job.ID
+	if _, err := docker(nil, "network", "create", "--internal", "--ipv6=false", "--label", label,
+		"--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated", s.name); err != nil {
+		return err
+	}
+	env := d.Egress.proxyEnv(d.ExtraEnv)
+	args := []string{"run", "--rm", "-d", "--name", s.name + "-egress", "--label", label, "--security-opt", "no-new-privileges",
+		"--cap-drop", "ALL", "--read-only", "--memory", "256m", "--pids-limit", "256"}
+	if d.Network != "" {
+		args = append(args, "--network", d.Network)
+	}
+	args = append(append(args, envFlags(env)...), "--entrypoint", "zenith-console", d.Egress.Image, "egress-proxy")
+	if _, err := docker(env, args...); err != nil {
+		return err
+	}
+	if _, err := docker(nil, "network", "connect", "--alias", egressAlias, s.name, s.name+"-egress"); err != nil {
+		return err
+	}
+	if _, err := docker(nil, "exec", s.name+"-egress", "zenith-console", "egress-proxy", "wait"); err != nil {
+		return err
+	}
+	s.network, s.env = s.name, sandboxProxy(egressAlias)
+	return nil
+}
+
 // Run runs zenith in the sandbox.
 func (s *dockerSandbox) Run(ctx context.Context, zargs []string, zenv map[string]string, onLine func([]byte)) (int, string, error) {
 	d := s.d
 	env := map[string]string{}
-	for k, v := range d.ExtraEnv {
+	for k, v := range s.env {
 		env[k] = v
 	}
 	for k, v := range zenv {
 		env[k] = v
 	}
+	if d.Egress != nil {
+		// zenv may carry the console's own proxy variables.
+		maps.Copy(env, s.env)
+	}
 	args := []string{"run", "--rm", "--name", s.name, "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
 		"-v", s.volume + ":/workspace", "-w", Workspace, "--label", "zenith-console.task=" + s.job.ID}
-	if d.Network != "" {
-		args = append(args, "--network", d.Network)
+	if s.network != "" {
+		args = append(args, "--network", s.network)
 	}
 	if d.CPUs != "" {
 		args = append(args, "--cpus", d.CPUs)
@@ -342,10 +424,18 @@ func (s *dockerSandbox) Close(ctx context.Context) error {
 	// Every container on the volume goes: zenith, the clone, and any git
 	// container stopped early (an oversized bundle).
 	names := []string{s.name, s.name + "-clone"}
+	if s.d.Egress != nil {
+		names = append(names, s.name+"-egress")
+	}
 	if out, err := s.d.cmd(ctx, nil, "ps", "-aq", "--filter", "volume="+s.volume).Output(); err == nil {
 		names = append(names, strings.Fields(string(out))...)
 	}
 	_ = s.d.cmd(ctx, nil, append([]string{"rm", "-f"}, names...)...).Run()
+	if s.d.Egress != nil {
+		// Fails when Prepare stopped before creating it; anything else shows
+		// as the next task's error.
+		_ = s.d.cmd(ctx, nil, "network", "rm", s.name).Run()
+	}
 	if out, err := s.d.cmd(ctx, nil, "volume", "rm", "-f", s.volume).CombinedOutput(); err != nil {
 		return &RunError{Step: "remove volume", Message: lastLine(string(out))}
 	}

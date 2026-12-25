@@ -49,6 +49,8 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_DEFAULT_MODEL` | | Only until a profile exists on the Models page: a zenith model spec, with its variables listed in `SANDBOX_PASS_ENV`. |
 | `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Extra variables copied into the agent's sandbox. The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) also reach the clone and publishing. |
 | `ZENITH_CONSOLE_SANDBOX_NETWORK` | | Docker network for sandboxes (default bridge). |
+| `ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW` | | The only hosts sandboxes may reach, comma-separated ([below](#egress-allowlist-paid)). Unset: no limit. Needs the `egress` licence feature. |
+| `ZENITH_CONSOLE_EGRESS_IMAGE` | | The image the allowlist's proxies run from: this console's own, default `ghcr.io/divmora/zenith-console:<version>`. Set it if you build or mirror the image. |
 | `ZENITH_CONSOLE_SANDBOX_CPUS`, `_SANDBOX_MEMORY`, `_SANDBOX_PIDS` | | Per-sandbox limits, default `2`, `4g`, `1024`. |
 | `ZENITH_CONSOLE_TASK_TIMEOUT` | | Default `1h`. |
 | `ZENITH_CONSOLE_CLONE_DEPTH` | | How many commits of history each sandbox clones, default `50`. More is fetched when a plan or a pull request needs an older commit. `0` clones all history: slower on a large repository, but the agent can then use all of `git log` and `git blame`. |
@@ -109,6 +111,32 @@ storage limits. The console runs each step (clone, git, zenith) through the exec
 token, model keys) on the exec's stdin, so they appear neither in the pod spec nor in the API server's audit log.
 The [Helm chart](deploy/helm/zenith-console/README.md) creates the namespace, RBAC and a no-ingress NetworkPolicy; for
 installs without Helm they are in `deploy/kubernetes/sandboxes.yaml`.
+
+### Egress allowlist (paid)
+
+By default sandboxes can reach any host. With the `egress` feature, `ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW` (in the Helm
+chart, `sandboxes.egressAllow`) lists the only ones they may reach, with both executors:
+
+```bash
+ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW=github.com,api.github.com,api.anthropic.com,registry.npmjs.org,*.example.com,registry.internal:8443
+```
+
+- `github.com` allows ports 80 and 443 of that host only; `*.example.com` allows its subdomains, not `example.com`
+  itself; `registry.internal:8443` allows that port only. IP addresses work too.
+- Nothing is allowed on its own: list the code host, its API (to open pull requests), the model's API and the package
+  registries your repositories use. A task whose code host isn't listed fails with a message that says so.
+- The console starts a small proxy next to each sandbox, from its own image, and the sandbox has no other way out, DNS
+  included. Programs find it through `HTTP_PROXY` and `HTTPS_PROXY`; those that ignore these variables, or need
+  something other than HTTP and HTTPS (SSH, a database), get no network.
+- If you list `HTTPS_PROXY` in `ZENITH_CONSOLE_SANDBOX_PASS_ENV`, the allowlist's proxy goes through that one.
+- The list is about names: an allowed host is reachable as a whole, including what others publish there. Loopback and
+  cloud metadata addresses are refused even when an allowed name leads to them, so give Bedrock its keys as variables.
+- **Docker**: needs Docker Engine 28 or newer. Each task gets an internal network of its own;
+  `ZENITH_CONSOLE_SANDBOX_NETWORK` is then the proxy's network and can't be `host`.
+- **Kubernetes**: needs a network plugin that enforces egress policies. The Helm chart sets the policies; without
+  Helm, also apply `deploy/kubernetes/egress-allowlist.yaml`. Before each task the console checks that the sandbox
+  can't get past its proxy, and fails the task if it can.
+- Without a licence for it, tasks don't start while the variable is set, rather than run without the limit.
 
 ### Metrics (paid)
 

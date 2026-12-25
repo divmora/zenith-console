@@ -12,10 +12,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/divmora/zenith-console/internal/egress"
 )
 
 // Job is one task for a sandbox.
@@ -66,6 +72,57 @@ func cloneArgs(job Job, dir string) ([]string, error) {
 		}
 	}
 	return []string{"-c", cloneScript, "clone", job.CloneURL, job.BaseBranch, strconv.Itoa(max(job.Depth, 0)), job.Commit, dir}, nil
+}
+
+// Egress limits what sandboxes reach to an allowlist. Each sandbox then gets
+// a proxy of its own (`zenith-console egress-proxy`, which sees no secret but
+// an upstream proxy's login) and no other way out.
+type Egress struct {
+	Allow egress.Allowlist
+	// Image has the zenith-console binary: the console's own image.
+	Image string
+	// Lifetime ends a proxy whose console stopped before removing it.
+	Lifetime time.Duration
+}
+
+// check refuses a job whose code host isn't allowed, with a clearer message
+// than the clone's.
+func (e *Egress) check(job Job) error {
+	u, err := url.Parse(job.CloneURL)
+	if err != nil {
+		return &RunError{Step: "egress allowlist", Message: "the clone URL is not valid"}
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
+	}
+	if !e.Allow.Allows(u.Hostname(), port) {
+		return &RunError{Step: "egress allowlist", Message: fmt.Sprintf("the code host %s is not in the allowlist, so the repository can't be cloned", u.Host)}
+	}
+	return nil
+}
+
+// proxyEnv is the egress proxy's own environment; extra holds the variables
+// of the proxy it goes through, if any.
+func (e *Egress) proxyEnv(extra map[string]string) map[string]string {
+	env := map[string]string{egress.EnvAllow: e.Allow.String()}
+	if e.Lifetime > 0 {
+		env[egress.EnvLifetime] = e.Lifetime.String()
+	}
+	maps.Copy(env, extra)
+	return env
+}
+
+// sandboxProxy is the environment that points the sandbox's programs at its
+// egress proxy on host. It replaces any other proxy variables.
+func sandboxProxy(host string) map[string]string {
+	proxy := "http://" + net.JoinHostPort(host, egress.Port)
+	local := "localhost,127.0.0.1,::1"
+	return map[string]string{"HTTP_PROXY": proxy, "HTTPS_PROXY": proxy, "NO_PROXY": local,
+		"http_proxy": proxy, "https_proxy": proxy, "no_proxy": local}
 }
 
 // Executor creates sandboxes.

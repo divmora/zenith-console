@@ -24,7 +24,8 @@ Security fixes go into the latest minor release. Upgrade to it to get them; olde
   (`deploy/kubernetes/sandboxes.yaml`); keep that namespace for sandboxes alone.
 - **The agent** runs code from the repositories it works on, in a container per task: no code host token (only the
   clone step has it), all capabilities dropped, no-new-privileges, CPU, memory and process limits. It has network
-  access. The model key of the task's profile is in the sandbox for zenith; zenith gives the agent's commands a cleaned
+  access: with the `egress` licence feature, `ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW` limits it to the hosts you list.
+  Code in the sandbox can still send data to those hosts, so keep the list short. The model key of the task's profile is in the sandbox for zenith; zenith gives the agent's commands a cleaned
   environment without it and makes its own process unreadable through `/proc`, but code running in the sandbox is
   untrusted: give model keys the least access you can (for example a Bedrock-only IAM role with short-lived keys, or a
   gateway key with a spending limit) and set budgets.
