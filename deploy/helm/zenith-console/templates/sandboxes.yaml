@@ -73,6 +73,12 @@ spec:
             except:
               {{- toYaml . | nindent 14 }}
             {{- end }}
+        - ipBlock:
+            cidr: ::/0
+            {{- with .blockedIpv6Cidrs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
       ports:
         - { port: 443, protocol: TCP }
     {{- with .extraEgress }}

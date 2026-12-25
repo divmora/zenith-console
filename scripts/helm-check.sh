@@ -58,6 +58,8 @@ must_fail "/metrics is off without a token" "${min[@]}" --set serviceMonitor.ena
 must_fail "sandboxes.createNamespace needs" "${min[@]}" --set sandboxes.createNamespace=true
 must_fail "/secret/secret" "${min[@]}" --set secret.secret=short
 must_fail "/sandboxes/passEnv" "${min[@]}" --set "sandboxes.passEnv={ZENITH_CONSOLE_SECRET}"
+must_fail "/sandboxes/networkPolicy/blockedCidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedCidrs={fc00::/7}"
+must_fail "/sandboxes/networkPolicy/blockedIpv6Cidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedIpv6Cidrs={10.0.0.0/8}"
 
 echo "==> what the chart renders"
 render > "$OUT/min.yaml"
@@ -83,6 +85,15 @@ render --namespace app --set sandboxes.namespace=sandboxes --set sandboxes.creat
 has sandboxes 'pod-security.kubernetes.io/enforce: restricted'
 has sandboxes 'namespace: sandboxes'
 has sandboxes 'namespace: app'
+# Restricted egress: HTTPS to public IPv4 and IPv6 addresses, each block with
+# its own exceptions (Kubernetes rejects an exception outside its block).
+render --set sandboxes.networkPolicy.restrictEgress=true \
+  --set "sandboxes.networkPolicy.blockedCidrs={10.0.0.0/8}" \
+  --set "sandboxes.networkPolicy.blockedIpv6Cidrs={fc00::/7}" \
+  --show-only templates/sandboxes.yaml > "$OUT/egress.yaml"
+has egress 'policyTypes: ["Ingress", "Egress"]'
+[[ "$(grep -A3 'cidr: 0.0.0.0/0' "$OUT/egress.yaml" | tr -s ' \n' ' ')" == *"except: - 10.0.0.0/8 - ipBlock:"* ]]
+[[ "$(grep -A3 'cidr: ::/0' "$OUT/egress.yaml" | tr -s ' \n' ' ')" == *"except: - fc00::/7 ports:"* ]]
 # The Ingress host is the public URL's, without the port.
 render --set ingress.enabled=true --set console.publicUrl=https://zenith.example.com:8443 \
   --show-only templates/ingress.yaml > "$OUT/ingress.yaml"

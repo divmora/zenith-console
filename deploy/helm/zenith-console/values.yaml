@@ -142,12 +142,28 @@ sandboxes:
       podSelector:
         matchLabels:
           k8s-app: kube-dns
+    # IPv4 ranges sandboxes can't reach.
     blockedCidrs:
       - 10.0.0.0/8
       - 172.16.0.0/12
       - 192.168.0.0/16
       - 100.64.0.0/10
       - 169.254.0.0/16
+    # IPv6 ranges sandboxes can't reach. Pods, nodes and private services often
+    # have public IPv6 addresses (on AWS, for example): add your own network's
+    # ranges to this list, or sandboxes can reach them over HTTPS.
+    blockedIpv6Cidrs:
+      # Unique local addresses, with AWS's metadata endpoint (fd00:ec2::254).
+      - fc00::/7
+      # Link-local addresses.
+      - fe80::/10
+      # The blockedCidrs defaults as NAT64 addresses. The rest of 64:ff9b::/96
+      # stays open: IPv6-only clusters reach IPv4 hosts such as github.com there.
+      - 64:ff9b::a00:0/104 # 10.0.0.0/8
+      - 64:ff9b::ac10:0/108 # 172.16.0.0/12
+      - 64:ff9b::c0a8:0/112 # 192.168.0.0/16
+      - 64:ff9b::6440:0/106 # 100.64.0.0/10
+      - 64:ff9b::a9fe:0/112 # 169.254.0.0/16
     extraEgress: []
 
 service:
