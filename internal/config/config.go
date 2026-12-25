@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,10 +81,28 @@ type Sandbox struct {
 	Executor string
 	// Kube configures the Kubernetes executor.
 	Kube Kube
-	// PassEnv names environment variables copied into every sandbox
-	// (model provider credentials, ZENITH_MODEL). Until the model proxy
+	// PassEnv names environment variables copied into the agent's sandbox
+	// (model provider credentials, ZENITH_MODEL); proxy variables also
+	// reach the clone and publishing (see ProxyEnv). Until the model proxy
 	// (C4) this is how the agent reaches its model.
 	PassEnv []string
+}
+
+// proxyVars are the variables that tell git and zenith which proxy to use.
+// Tools disagree on the case, so both count.
+var proxyVars = []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"}
+
+// ProxyEnv returns the proxy variables listed in PassEnv that are set.
+// The clone and publishing need them too; the rest of PassEnv may hold
+// model credentials and goes to the agent's own step only.
+func (s Sandbox) ProxyEnv(getenv func(string) string) map[string]string {
+	env := map[string]string{}
+	for _, n := range s.PassEnv {
+		if v := getenv(n); v != "" && slices.Contains(proxyVars, n) {
+			env[n] = v
+		}
+	}
+	return env
 }
 
 // OIDC configures single sign-on. Without a licence, admin_emails become

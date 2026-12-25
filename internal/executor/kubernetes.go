@@ -49,7 +49,7 @@ type Kubernetes struct {
 	MaxLifetime time.Duration
 	// StartTimeout bounds pulling the image and starting the pod.
 	StartTimeout time.Duration
-	// ExtraEnv is added to every git and zenith step (never secrets).
+	// ExtraEnv is added to the clone and zenith steps, as in Docker.
 	ExtraEnv map[string]string
 	// exec runs a command in a pod; replaced in tests.
 	exec func(ctx context.Context, pod string, cmd []string, stdin io.Reader, stdout, stderr io.Writer) error
@@ -228,7 +228,7 @@ func (k *Kubernetes) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 	cmd := withEnv("/workspace", "git", "clone", "--quiet", "--no-tags", "--single-branch", "--branch", job.BaseBranch, "--", job.CloneURL, Workspace)
 	if err := k.run(ctx, s.pod, cmd, bytes.NewReader(envScript(env)), &out, &out); err != nil {
 		_ = s.Close(context.WithoutCancel(ctx))
-		msg := redact(lastLine(out.String()), job.AuthHeader)
+		msg := redact(redactEnv(lastLine(out.String()), k.ExtraEnv), job.AuthHeader)
 		if ctx.Err() != nil {
 			msg = ctx.Err().Error()
 		}

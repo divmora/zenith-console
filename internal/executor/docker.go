@@ -32,8 +32,9 @@ type Docker struct {
 	CPUs    string
 	Memory  string
 	PIDs    int
-	// ExtraEnv is added to the clone and zenith containers (for example a
-	// private CA for git: GIT_SSL_CAINFO). Never secrets.
+	// ExtraEnv is added to the clone and zenith containers: the proxy
+	// variables, for example. Never credentials the agent or git shouldn't
+	// see; the values are kept out of clone errors.
 	ExtraEnv map[string]string
 }
 
@@ -124,7 +125,7 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 	args = append(args, job.Image, "clone", "--quiet", "--no-tags", "--single-branch", "--branch", job.BaseBranch, "--", job.CloneURL, Workspace)
 	if out, err := d.cmd(ctx, env, args...).CombinedOutput(); err != nil {
 		_ = s.Close(context.WithoutCancel(ctx))
-		msg := redact(lastLine(string(out)), job.AuthHeader)
+		msg := redact(redactEnv(lastLine(string(out)), d.ExtraEnv), job.AuthHeader)
 		if ctx.Err() != nil {
 			msg = ctx.Err().Error()
 		}

@@ -113,6 +113,17 @@ func redact(s string, secrets ...string) string {
 	return s
 }
 
+// redactEnv removes the values of env that carry a password (a proxy URL
+// such as http://user:password@proxy:3128) from text shown to people.
+func redactEnv(s string, env map[string]string) string {
+	for _, v := range env {
+		if strings.Contains(v, "@") {
+			s = redact(s, v)
+		}
+	}
+	return s
+}
+
 var fileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // SafeName reports whether name can be a file in /workspace.
