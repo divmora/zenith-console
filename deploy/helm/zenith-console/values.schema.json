@@ -313,7 +313,15 @@
             "blockedCidrs": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[0-9.]+/[0-9]+$"
+              }
+            },
+            "blockedIpv6Cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*/[0-9]+$"
               }
             },
             "extraEgress": {

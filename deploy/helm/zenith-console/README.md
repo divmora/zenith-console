@@ -53,8 +53,9 @@ keys. To try the chart without a database of your own, set `postgresql.enabled: 
   Licence page reaches only the replica that received it until the others restart.
 - **Sandboxes get open egress by default** so that the agent can clone, call the model and download packages. That
   includes your private network and the cloud metadata endpoint. `sandboxes.networkPolicy.restrictEgress: true` allows
-  only DNS and HTTPS to public addresses; add private hosts under `extraEgress`. Network policies need a network plugin
-  that enforces them.
+  only DNS and HTTPS to public addresses; add private hosts under `extraEgress`. If your pods, nodes or private
+  services have public IPv6 addresses, as on AWS, add your network's IPv6 ranges to `blockedIpv6Cidrs` (setting it
+  replaces the defaults, so keep those too). Network policies need a network plugin that enforces them.
 - **With your own Secret** (`secret.existingSecret`), restart the console after changing it
   (`kubectl rollout restart`).
 
@@ -83,7 +84,7 @@ keys. To try the chart without a database of your own, set `postgresql.enabled: 
 | `sandboxes.serviceAccount.*` | created | account of sandbox pods: no permissions, no token; carries `imagePullSecrets` |
 | `sandboxes.cpu`, `memory`, `ephemeralStorage`, `nodeSelector` | `2`, `4g`, `10Gi`, `{}` | per sandbox |
 | `sandboxes.taskTimeout`, `maxConcurrency`, `passEnv` | `1h`, `0`, `[]` | |
-| `sandboxes.networkPolicy.*` | no ingress | `restrictEgress`, `blockedCidrs`, `extraEgress` |
+| `sandboxes.networkPolicy.*` | no ingress | `restrictEgress`, `blockedCidrs` (IPv4), `blockedIpv6Cidrs`, `extraEgress` |
 | `service.*`, `ingress.*` | ClusterIP :80, off | `ingress.host` defaults to the host of `console.publicUrl` |
 | `resources`, `podSecurityContext`, `securityContext`, scheduling, `extraEnv`, `extraVolumes`, probes | | read-only root filesystem, non-root |
 | `podDisruptionBudget.*`, `serviceMonitor.*` | off | the ServiceMonitor uses `secret.metricsToken` |
