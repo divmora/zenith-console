@@ -83,6 +83,7 @@ keys. To try the chart without a database of your own, set `postgresql.enabled: 
 | `sandboxes.namespace`, `sandboxes.createNamespace` | release namespace, `false` | where sandboxes run; a namespace of their own is recommended |
 | `sandboxes.serviceAccount.*` | created | account of sandbox pods: no permissions, no token; carries `imagePullSecrets` |
 | `sandboxes.cpu`, `memory`, `ephemeralStorage`, `nodeSelector` | `2`, `4g`, `10Gi`, `{}` | per sandbox |
+| `sandboxes.tolerations` | `[]` | for sandbox pods, to run them on tainted nodes. The top-level `tolerations` are the console's own |
 | `sandboxes.taskTimeout`, `maxConcurrency`, `passEnv` | `1h`, `0`, `[]` | |
 | `sandboxes.cloneDepth` | `50` | commits of history each sandbox clones; `0` clones all of it |
 | `sandboxes.networkPolicy.*` | no ingress | `restrictEgress`, `blockedCidrs` (IPv4), `blockedIpv6Cidrs`, `extraEgress` |

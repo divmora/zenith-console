@@ -111,7 +111,7 @@ func serve(log *slog.Logger) error {
 		}
 		k.Namespace, k.ServiceAccount, k.CPU, k.Memory = sb.Kube.Namespace, sb.Kube.ServiceAccount, sb.CPUs, sb.Memory
 		k.EphemeralStorage, k.NodeSelector, k.MaxLifetime = sb.Kube.EphemeralStorage, sb.Kube.NodeSelector, sb.TaskTimeout+15*time.Minute
-		k.ExtraEnv = proxyEnv
+		k.Tolerations, k.ExtraEnv = sb.Kube.Tolerations, proxyEnv
 		exec = k
 		if !lic.Has(license.Kubernetes) {
 			log.Warn("the Kubernetes executor needs a Divmora licence with the kubernetes feature: tasks will not start until one is installed")

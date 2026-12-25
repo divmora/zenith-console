@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 // Prefix starts every environment variable the console reads.
@@ -55,6 +57,7 @@ type Kube struct {
 	ServiceAccount   string
 	EphemeralStorage string
 	NodeSelector     map[string]string
+	Tolerations      []corev1.Toleration
 }
 
 // Sandbox configures the Docker executor that runs zenith for each task.
@@ -258,6 +261,12 @@ func Load(getenv func(string) string) (*Config, error) {
 				continue
 			}
 			c.Sandbox.Kube.NodeSelector[k] = val
+		}
+	}
+	if v := get("KUBE_TOLERATIONS"); v != "" {
+		var err error
+		if c.Sandbox.Kube.Tolerations, err = tolerations(v); err != nil {
+			errs = append(errs, fmt.Errorf("%sKUBE_TOLERATIONS: %w", Prefix, err))
 		}
 	}
 	for _, n := range c.Sandbox.PassEnv {

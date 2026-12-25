@@ -59,6 +59,7 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_KUBE_NAMESPACE`, `_KUBE_SERVICE_ACCOUNT` | | Where sandbox pods run, and as whom (see `deploy/kubernetes/sandboxes.yaml`). |
 | `ZENITH_CONSOLE_KUBE_EPHEMERAL_STORAGE` | | Workspace and disk per sandbox, default `10Gi`. `SANDBOX_CPUS` and `SANDBOX_MEMORY` set CPU and memory. |
 | `ZENITH_CONSOLE_KUBE_NODE_SELECTOR` | | `key=value,...` for sandbox pods. |
+| `ZENITH_CONSOLE_KUBE_TOLERATIONS` | | Tolerations for sandbox pods, as a JSON list in the pod spec's form, to run them on tainted nodes: `[{"key":"dedicated","operator":"Equal","value":"agents","effect":"NoSchedule"}]`. |
 | `ZENITH_CONSOLE_TRIGGER_LABEL` | | Issue label that starts a task, default `zenith`. |
 | `ZENITH_CONSOLE_METRICS_TOKEN` | | Bearer token for `/metrics` (16+ characters); unset, `/metrics` is off. Needs the `metrics` feature. |
 

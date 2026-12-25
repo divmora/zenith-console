@@ -58,6 +58,7 @@ must_fail "/metrics is off without a token" "${min[@]}" --set serviceMonitor.ena
 must_fail "sandboxes.createNamespace needs" "${min[@]}" --set sandboxes.createNamespace=true
 must_fail "/secret/secret" "${min[@]}" --set secret.secret=short
 must_fail "/sandboxes/passEnv" "${min[@]}" --set "sandboxes.passEnv={ZENITH_CONSOLE_SECRET}"
+must_fail "/sandboxes/tolerations" "${min[@]}" --set "sandboxes.tolerations[0].kye=dedicated"
 must_fail "/sandboxes/networkPolicy/blockedCidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedCidrs={fc00::/7}"
 must_fail "/sandboxes/networkPolicy/blockedIpv6Cidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedIpv6Cidrs={10.0.0.0/8}"
 
@@ -67,6 +68,11 @@ has min 'resources: ["pods/exec"]'
 has min 'policyTypes: ["Ingress"]'
 hasnt min 'kind: Namespace'
 hasnt min 'ZENITH_CONSOLE_ZENITH_IMAGE'
+hasnt min 'ZENITH_CONSOLE_KUBE_TOLERATIONS'
+# Tolerations reach the console as JSON, numbers included.
+render --set-json 'sandboxes.tolerations=[{"key":"dedicated","operator":"Exists","effect":"NoExecute","tolerationSeconds":3000000}]' \
+  --show-only templates/deployment.yaml > "$OUT/tolerations.yaml"
+has tolerations 'value: "[{\"effect\":\"NoExecute\",\"key\":\"dedicated\",\"operator\":\"Exists\",\"tolerationSeconds\":3000000}]"'
 # The trial database: the URL points at it, the password is kept on uninstall,
 # and the console's Service doesn't select it.
 render --set postgresql.enabled=true > "$OUT/pg.yaml"

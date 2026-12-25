@@ -44,6 +44,7 @@ type Kubernetes struct {
 	// EphemeralStorage caps the workspace and the container's writable layer.
 	EphemeralStorage string
 	NodeSelector     map[string]string
+	Tolerations      []corev1.Toleration
 	// MaxLifetime ends a pod that outlives it (activeDeadlineSeconds), a
 	// safety net should the console stop before removing it.
 	MaxLifetime time.Duration
@@ -146,6 +147,7 @@ func (k *Kubernetes) PodSpec(job Job) (*corev1.Pod, error) {
 			AutomountServiceAccountToken: &no,
 			EnableServiceLinks:           &no,
 			NodeSelector:                 k.NodeSelector,
+			Tolerations:                  k.Tolerations,
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot: &yes, RunAsUser: &uid, RunAsGroup: &uid, FSGroup: &uid,
 				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
