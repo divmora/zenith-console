@@ -94,7 +94,7 @@ func TestDevServe(t *testing.T) {
 	_ = tasks.SaveBudgets(ctx, st, tasks.Budgets{DailyTokens: 200000, RepoDailyTokens: 120000})
 	vars["ANTHROPIC_API_KEY"], vars["AWS_ACCESS_KEY_ID"], vars["AWS_SECRET_ACCESS_KEY"] = "x", "x", "x"
 	runner := &tasks.Runner{Store: st, Exec: fake, Lic: lic, Log: log, Getenv: func(k string) string { return vars[k] }, Models: ms,
-		Cfg: tasks.Config{Image: "ghcr.io/divmora/zenith:0.4.0", MaxConcurrency: 1, TaskTimeout: time.Hour, Poll: 200 * time.Millisecond}}
+		Cfg: tasks.Config{Image: "ghcr.io/divmora/zenith:0.4.2", MaxConcurrency: 1, TaskTimeout: time.Hour, Poll: 200 * time.Millisecond}}
 	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }, PublicURL: "http://" + addr, Models: ms}
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()

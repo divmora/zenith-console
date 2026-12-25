@@ -44,10 +44,10 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_SESSION_TTL` | | Default `12h`. |
 | `ZENITH_CONSOLE_LICENSE_KEY` / `_LICENSE_FILE` | | A Divmora licence key. Without one, an admin can paste a key in the UI. |
 | `ZENITH_CONSOLE_ADDR` | | Listen address, default `:8080`. |
-| `ZENITH_CONSOLE_ZENITH_IMAGE` | | The zenith image tasks run in, default `ghcr.io/divmora/zenith:0.4.0`. |
+| `ZENITH_CONSOLE_ZENITH_IMAGE` | | The zenith image tasks run in, default `ghcr.io/divmora/zenith:0.4.2`. |
 | Model keys | | The variables the **Models** page's profiles name: a provider's own (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or `ZENITH_MODEL_KEY_<NAME>`; for Bedrock, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`. |
 | `ZENITH_CONSOLE_DEFAULT_MODEL` | | Only until a profile exists on the Models page: a zenith model spec, with its variables listed in `SANDBOX_PASS_ENV`. |
-| `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Extra variables copied into the agent's sandbox. The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) also reach the clone. |
+| `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Extra variables copied into the agent's sandbox. The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) also reach the clone and publishing. |
 | `ZENITH_CONSOLE_SANDBOX_NETWORK` | | Docker network for sandboxes (default bridge). |
 | `ZENITH_CONSOLE_SANDBOX_CPUS`, `_SANDBOX_MEMORY`, `_SANDBOX_PIDS` | | Per-sandbox limits, default `2`, `4g`, `1024`. |
 | `ZENITH_CONSOLE_TASK_TIMEOUT` | | Default `1h`. |
