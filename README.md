@@ -14,6 +14,17 @@ Self-hosted control plane for [Zenith](https://github.com/divmora/zenith), Divmo
    email in `ZENITH_CONSOLE_OIDC_ADMIN_EMAILS`, and a random `ZENITH_CONSOLE_SECRET` (`openssl rand -hex 32`).
 3. `docker compose up --build` and open http://localhost:8080.
 
+## Install on Kubernetes (Helm)
+
+```bash
+helm install zenith-console oci://ghcr.io/divmora/charts/zenith-console \
+  --namespace zenith-console --create-namespace -f values.yaml
+```
+
+The chart sets up the console, its permissions and the sandboxes' namespace, and has an optional PostgreSQL for trials.
+On Kubernetes, tasks run in pods, which needs a licence with the `kubernetes` feature; the free core runs tasks through
+Docker (above). Values: [deploy/helm/zenith-console](deploy/helm/zenith-console/README.md).
+
 ## Configuration
 
 All settings are environment variables.
@@ -91,7 +102,8 @@ Docker container: one container from the zenith image that only waits, with the 
 10001 with no privileges, no capabilities, the default seccomp profile, no service-account token and CPU, memory and
 storage limits. The console runs each step (clone, git, zenith) through the exec API and gives secrets (the clone
 token, model keys) on the exec's stdin, so they appear neither in the pod spec nor in the API server's audit log.
-`deploy/kubernetes/sandboxes.yaml` has the namespace, RBAC and a no-ingress NetworkPolicy.
+The [Helm chart](deploy/helm/zenith-console/README.md) creates the namespace, RBAC and a no-ingress NetworkPolicy; for
+installs without Helm they are in `deploy/kubernetes/sandboxes.yaml`.
 
 ### Metrics (paid)
 

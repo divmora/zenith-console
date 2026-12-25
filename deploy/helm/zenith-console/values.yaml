@@ -1,0 +1,279 @@
+# Default values for zenith-console.
+# Every key is documented in README.md and validated by values.schema.json.
+#
+# Only what the console needs to start lives here. Code hosts, repositories,
+# model profiles, budgets and schedules are managed in the console and stored
+# in the database.
+
+image:
+  repository: ghcr.io/divmora/zenith-console
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # Pin by digest (sha256:...). Takes precedence over tag when set; published
+  # charts carry the digest of their release.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Extra labels added to every resource the chart creates.
+commonLabels: {}
+
+# More than one replica needs secret.secret (or the key in your own Secret),
+# and the licence key in the Secret too: a key pasted in the console reaches
+# only the replica that received it until the others restart.
+replicaCount: 1
+
+console:
+  # The URL people open (required), with no path: sign-in redirect and webhook
+  # URLs. Usually https://<ingress host>.
+  publicUrl: ""
+  # Session length, e.g. 8h. Empty: the console's default (12h).
+  sessionTTL: ""
+  # Issue label that starts a task. Empty: the console's default (zenith).
+  triggerLabel: ""
+  # Any other startup variable (see the repository README), as name: value.
+  # Values here are not secret: put secrets in the Secret.
+  env: {}
+
+# Sign-in with OpenID Connect (required). The client ID and secret go in the
+# Secret (secret.oidcClientId, secret.oidcClientSecret). At least one list of
+# people is required, or nobody can sign in. Approver, group and domain rules
+# need a licence with `sso_rules`.
+oidc:
+  issuer: ""
+  scopes: []
+  adminEmails: []
+  memberEmails: []
+  approverEmails: []
+  adminGroups: []
+  approverGroups: []
+  memberGroups: []
+  memberDomains: []
+  groupsClaim: ""
+  # null: the console's default (true).
+  requireEmailVerified: null
+
+# Secrets. Every key of the chart's Secret (or of existingSecret) becomes an
+# environment variable of the console. With existingSecret, use the variable
+# names as keys: ZENITH_CONSOLE_DATABASE_URL, ZENITH_CONSOLE_OIDC_CLIENT_ID,
+# ZENITH_CONSOLE_OIDC_CLIENT_SECRET, ZENITH_CONSOLE_SECRET, and optionally
+# ZENITH_CONSOLE_LICENSE_KEY, ZENITH_CONSOLE_METRICS_TOKEN, code host tokens,
+# webhook secrets and model API keys.
+secret:
+  create: true
+  # Use a Secret you manage (External Secrets, Sealed Secrets, Vault, ...).
+  existingSecret: ""
+  annotations: {}
+  # Required: PostgreSQL URL, unless postgresql.enabled.
+  databaseUrl: ""
+  # Signs the sign-in cookie: 32+ random characters (openssl rand -hex 32).
+  # Required with more than one replica. When empty the console generates one
+  # at each start, which breaks sign-ins in progress during a restart.
+  secret: ""
+  oidcClientId: ""
+  oidcClientSecret: ""
+  # The Divmora licence key (DIV1...). You can also paste it in the console.
+  license: ""
+  # Bearer token for /metrics, 16+ characters. Empty: /metrics is off.
+  metricsToken: ""
+  # Code host tokens, webhook secrets and model API keys, under the names the
+  # console's hosts and model profiles use, e.g.
+  #   GITHUB_TOKEN: ghp_...
+  #   ANTHROPIC_API_KEY: sk-ant-...
+  extra: {}
+
+serviceAccount:
+  create: true
+  # Defaults to the chart fullname when empty.
+  name: ""
+  annotations: {}
+
+# A Role and RoleBinding in sandboxes.namespace: create, read and delete pods,
+# and exec into them.
+rbac:
+  create: true
+
+# Task sandboxes: each task step runs in its own pod. This needs a licence with
+# the `kubernetes` feature; without one the console works but tasks fail.
+sandboxes:
+  # The zenith image tasks run in. Empty: the one this console release was
+  # tested with.
+  image: ""
+  # Namespace the pods run in. Empty: the release namespace. A namespace of
+  # their own is recommended: the console may exec into any pod in it.
+  namespace: ""
+  # Create sandboxes.namespace with the release, enforcing the `restricted` Pod
+  # Security Standard. It is deleted with the release.
+  createNamespace: false
+  # Service account of sandbox pods. It has no permissions and its token is
+  # never mounted. The chart's imagePullSecrets are added to it, so they must
+  # exist in the sandboxes' namespace too.
+  serviceAccount:
+    create: true
+    # Defaults to <fullname>-sandbox when empty.
+    name: ""
+    annotations: {}
+  # Requests and limits of each sandbox pod. Empty: the console's defaults
+  # (2 CPUs, 4g memory, 10Gi disk).
+  cpu: ""
+  memory: ""
+  ephemeralStorage: ""
+  nodeSelector: {}
+  # How long a task may run, e.g. 2h. Empty: the console's default (1h).
+  taskTimeout: ""
+  # Cap on tasks at once, on top of the licence. 0: the licence's limit only.
+  maxConcurrency: 0
+  # Names of console environment variables copied into every sandbox, for
+  # example GOPROXY. Model keys don't belong here: model profiles pass them.
+  passEnv: []
+  networkPolicy:
+    # Sandboxes accept no connections.
+    enabled: true
+    # Also limit what they can reach: DNS, plus HTTPS to public addresses only
+    # (no cloud metadata endpoint, no private ranges). Add a private code host,
+    # model gateway or package registry under extraEgress.
+    restrictEgress: false
+    dnsSelector:
+      namespaceSelector: {}
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    blockedCidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    extraEgress: []
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Defaults to the host of console.publicUrl when empty.
+  host: ""
+  path: /
+  pathType: Prefix
+  # e.g. [{ secretName: zenith-tls, hosts: [zenith.example.com] }]
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podAnnotations: {}
+podLabels: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+
+# Migrations run at start, so the first start after an upgrade can take a while.
+startupProbe:
+  httpGet: { path: /healthz, port: http }
+  periodSeconds: 5
+  failureThreshold: 60
+livenessProbe:
+  httpGet: { path: /healthz, port: http }
+  periodSeconds: 20
+  failureThreshold: 3
+# /readyz also checks the database.
+readinessProbe:
+  httpGet: { path: /readyz, port: http }
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# On SIGTERM the console ends its running tasks and removes their sandboxes.
+terminationGracePeriodSeconds: 120
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+# Prometheus Operator ServiceMonitor. Needs a licence with the `metrics`
+# feature and a metrics token.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+  # Defaults to ZENITH_CONSOLE_METRICS_TOKEN in the console's Secret.
+  bearerTokenSecret:
+    name: ""
+    key: token
+
+# A single-pod PostgreSQL for trials and demos: no backups, no high
+# availability. Use your own database in production (secret.databaseUrl).
+postgresql:
+  enabled: false
+  image:
+    repository: docker.io/library/postgres
+    tag: "17"
+    pullPolicy: IfNotPresent
+  auth:
+    username: console
+    database: console
+    # Letters, digits and . _ ~ - only. Generated on install and kept on
+    # upgrades when empty.
+    password: ""
+    # Or a Secret you manage, with the password under existingSecretKey.
+    existingSecret: ""
+    existingSecretKey: password
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ""
+    accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# `helm test` checks that the console answers and reaches its database.
+tests:
+  enabled: true

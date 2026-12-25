@@ -1,4 +1,4 @@
-.PHONY: web web-dev build clean test test-db fmt lint docker-build run
+.PHONY: web web-dev build clean test test-db fmt lint helm-lint docker-build run
 
 BINARY  ?= zenith-console
 IMAGE   ?= ghcr.io/divmora/zenith-console
@@ -45,6 +45,10 @@ fmt:
 
 lint: $(UI_INDEX)
 	@golangci-lint run ./... || go vet ./...
+
+# Lint, render and validate the Helm chart (needs helm and kubeconform).
+helm-lint:
+	@./scripts/helm-check.sh
 
 docker-build:
 	@docker build --build-arg VERSION=$(VERSION) -t $(IMAGE):dev .

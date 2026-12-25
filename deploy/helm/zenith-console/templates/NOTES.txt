@@ -1,0 +1,29 @@
+Zenith Console {{ .Chart.AppVersion }} is installed as "{{ include "zc.fullname" . }}" in {{ .Release.Namespace }}.
+
+1. Register {{ trimSuffix "/" .Values.console.publicUrl }}/auth/callback as a redirect URI
+   with {{ .Values.oidc.issuer }}, then open {{ .Values.console.publicUrl }}
+{{- if not .Values.ingress.enabled }}
+   No Ingress was created (ingress.enabled=false). To reach the console:
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "zc.fullname" . }} 8080:{{ .Values.service.port }}
+{{- end }}
+
+2. Tasks run as pods in namespace {{ include "zc.sandboxNamespace" . }}. That needs a Divmora licence with
+   the `kubernetes` feature: until one is installed (secret.license, or the
+   Licence page), tasks fail. Keys: licensing@divmora.com
+
+3. As an admin, add a code host, repositories and a model profile. They name
+   the variables that hold their tokens and keys: put those in secret.extra
+   {{- if .Values.secret.existingSecret }} or in the Secret {{ .Values.secret.existingSecret }}{{ end }}.
+{{- if and (gt (int .Values.replicaCount) 1) (not .Values.secret.license) }}
+
+NOTE: with {{ .Values.replicaCount }} replicas, put the licence key in the Secret. A key pasted on the
+Licence page reaches one replica only, until the others restart.
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+
+WARNING: postgresql.enabled runs a single PostgreSQL pod with no backups.
+Use your own database (secret.databaseUrl) for production.
+{{- end }}
+
+Check that the console is ready at any time with:
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}

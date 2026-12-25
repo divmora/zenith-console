@@ -1,0 +1,56 @@
+{{- if .Values.tests.enabled }}
+# `helm test <release>`: asks the console through its Service whether it is
+# ready, which includes reaching the database.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "zc.fullname" . }}-test-ready
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "zc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: ready
+      image: {{ include "zc.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      # The image has no HTTP client; bash can open the connection itself.
+      command: ["/bin/bash", "-c"]
+      args:
+        - |
+          set -euo pipefail
+          exec 3<>"/dev/tcp/$HOST/$PORT"
+          printf 'GET /readyz HTTP/1.0\r\nHost: %s\r\n\r\n' "$HOST" >&3
+          answer="$(timeout 10 cat <&3)"
+          echo "$answer"
+          [[ "$answer" == HTTP/1.?\ 200\ * ]]
+      env:
+        - name: HOST
+          value: {{ include "zc.fullname" . }}
+        - name: PORT
+          value: {{ .Values.service.port | quote }}
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

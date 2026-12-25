@@ -33,6 +33,11 @@ internal/executor/    sandboxes: Docker (volume per task, clone container with t
                       stdin); executortest/ is a scripted fake
 internal/store/       Store interface, Memory (tests), Postgres (pgx) with embedded migrations
                       applied under an advisory lock
+deploy/helm/          Helm chart (version = console version, bumped by release-please; published to
+                      oci://ghcr.io/divmora/charts on each release). A new startup variable needs a value,
+                      values.schema.json, the chart README and, if it can be wrong, a check in zc.validate
+deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for installs without Helm: keep in step
+                      with the chart's templates/sandboxes.yaml
 ```
 
 ## Invariants
@@ -91,6 +96,7 @@ ZENITH_CONSOLE_TEST_DOCKER=1 go test ./internal/executor/ ./internal/tasks/
                 # the real zenith image with a fake model: a public repo (executor), and plan → approve →
                 # publish against a local HTTPS git server and a fake GitHub API (tasks)
 make lint       # golangci-lint v2, as in CI
+make helm-lint  # lint, render and validate the Helm chart (helm, kubeconform)
 make build
 make web        # rebuild the UI after changing web/
 ZENITH_CONSOLE_DEV_SERVE=127.0.0.1:8899 go test -run TestDevServe -timeout 0 ./internal/server/

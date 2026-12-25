@@ -1,0 +1,54 @@
+# Everything on: a sandbox namespace of its own, restricted egress, several
+# replicas, sign-in rules, a private registry.
+replicaCount: 2
+imagePullSecrets: [{ name: registry }]
+commonLabels:
+  team: platform
+console:
+  publicUrl: https://zenith.example.com
+  sessionTTL: 8h
+  triggerLabel: agent
+  env:
+    GOPROXY: https://goproxy.example.com
+oidc:
+  issuer: https://login.microsoftonline.com/tenant/v2.0
+  scopes: [openid, email, profile]
+  adminGroups: [zenith-admins]
+  approverGroups: [zenith-approvers]
+  memberDomains: [example.com]
+  groupsClaim: roles
+  requireEmailVerified: false
+secret:
+  databaseUrl: postgres://console:secret@db.example.com:5432/console?sslmode=require
+  secret: ci-only-secret-0123456789abcdef0123456789
+  oidcClientId: client-id
+  oidcClientSecret: client-secret
+  license: DIV1.ci
+  metricsToken: ci-only-metrics-token
+  extra:
+    GITHUB_TOKEN: ghp_ci
+    ANTHROPIC_API_KEY: sk-ant-ci
+sandboxes:
+  image: registry.example.com/zenith:0.4.0
+  namespace: zenith-sandboxes
+  createNamespace: true
+  cpu: "4"
+  memory: 8Gi
+  ephemeralStorage: 20Gi
+  nodeSelector:
+    workload: agents
+    kubernetes.io/arch: amd64
+  taskTimeout: 2h
+  maxConcurrency: 4
+  passEnv: [GOPROXY]
+  networkPolicy:
+    restrictEgress: true
+    extraEgress:
+      - to: [{ ipBlock: { cidr: 10.20.30.40/32 } }]
+        ports: [{ port: 443, protocol: TCP }]
+podDisruptionBudget:
+  enabled: true
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway

@@ -12,6 +12,10 @@
         {
           "type": "generic",
           "path": "docs/index.html"
+        },
+        {
+          "type": "generic",
+          "path": "deploy/helm/zenith-console/Chart.yaml"
         }
       ],
       "initial-version": "0.1.0"
