@@ -70,6 +70,9 @@ func (s *Server) putModel(w http.ResponseWriter, r *http.Request, sess *store.Se
 		Region      string  `json:"region"`
 		InputPrice  float64 `json:"input_price"`
 		OutputPrice float64 `json:"output_price"`
+		// Left out or null = the input price.
+		CachedInputPrice *float64 `json:"cached_input_price"`
+		CacheWritePrice  *float64 `json:"cache_write_price"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -80,7 +83,8 @@ func (s *Server) putModel(w http.ResponseWriter, r *http.Request, sess *store.Se
 	}
 	p := store.ModelProfile{Name: r.PathValue("name"), Provider: strings.TrimSpace(in.Provider), Model: strings.TrimSpace(in.Model),
 		APIKeyEnv: strings.TrimSpace(in.APIKeyEnv), BaseURL: strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
-		Region: strings.TrimSpace(in.Region), InputPrice: in.InputPrice, OutputPrice: in.OutputPrice, CreatedBy: sess.Email}
+		Region: strings.TrimSpace(in.Region), InputPrice: in.InputPrice, OutputPrice: in.OutputPrice,
+		CachedInputPrice: in.CachedInputPrice, CacheWritePrice: in.CacheWritePrice, CreatedBy: sess.Email}
 	if err := models.Validate(p); err != nil {
 		badRequest(w, err.Error())
 		return

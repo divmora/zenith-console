@@ -323,13 +323,14 @@ func TestModelsAndUsageContract(t *testing.T) {
 			s, setClock := open(t)
 			base := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 			setClock(base)
-			p, err := s.PutModelProfile(ctx, ModelProfile{Name: "qwen", Provider: "bedrock", Model: "qwen.qwen3-coder-next", Region: "us-east-1", InputPrice: 0.5, OutputPrice: 1.8, CreatedBy: "boss"})
-			if err != nil || p.Spec() != "bedrock:qwen.qwen3-coder-next" || !p.CreatedAt.Equal(base) {
+			p, err := s.PutModelProfile(ctx, ModelProfile{Name: "qwen", Provider: "bedrock", Model: "qwen.qwen3-coder-next", Region: "us-east-1", InputPrice: 0.5, OutputPrice: 1.8,
+				CachedInputPrice: new(0.0), CacheWritePrice: new(0.625), CreatedBy: "boss"})
+			if err != nil || p.CachedInputPrice == nil || *p.CachedInputPrice != 0 || p.CacheWritePrice == nil || *p.CacheWritePrice != 0.625 || p.Spec() != "bedrock:qwen.qwen3-coder-next" || !p.CreatedAt.Equal(base) {
 				t.Fatalf("PutModelProfile = %+v, %v", p, err)
 			}
 			setClock(base.Add(time.Hour))
 			p, _ = s.PutModelProfile(ctx, ModelProfile{Name: "qwen", Provider: "bedrock", Model: "qwen.qwen3-coder-next", Region: "us-west-2", CreatedBy: "other"})
-			if p.Region != "us-west-2" || p.CreatedBy != "boss" || !p.CreatedAt.Equal(base) || !p.UpdatedAt.Equal(base.Add(time.Hour)) {
+			if p.CachedInputPrice != nil || p.CacheWritePrice != nil || p.Region != "us-west-2" || p.CreatedBy != "boss" || !p.CreatedAt.Equal(base) || !p.UpdatedAt.Equal(base.Add(time.Hour)) {
 				t.Errorf("updated profile = %+v", p)
 			}
 			_, _ = s.PutModelProfile(ctx, ModelProfile{Name: "claude", Provider: "anthropic", Model: "claude-sonnet-5-5", APIKeyEnv: "ANTHROPIC_API_KEY", CreatedBy: "boss"})

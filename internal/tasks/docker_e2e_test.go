@@ -134,7 +134,7 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	getenv := func(k string) string { return vars[k] }
 	ms := &models.Service{Store: st, Getenv: getenv}
 	if _, err := st.PutModelProfile(ctx, store.ModelProfile{Name: "fake", Provider: "openai-compatible", Model: "fake",
-		APIKeyEnv: "ZENITH_MODEL_KEY_FAKE", BaseURL: "http://" + ln.Addr().String() + "/v1", InputPrice: 1000, OutputPrice: 2000}); err != nil {
+		APIKeyEnv: "ZENITH_MODEL_KEY_FAKE", BaseURL: "http://" + ln.Addr().String() + "/v1", InputPrice: 1000, OutputPrice: 2000, CachedInputPrice: new(100.0)}); err != nil {
 		t.Fatal(err)
 	}
 	r := &Runner{Store: st, Exec: &executor.Docker{Network: "host", CPUs: "1", Memory: "1g", PIDs: 512}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
@@ -189,8 +189,9 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	if got.Status != store.TaskDone || got.CommitSHA == "" || !got.HasBundle {
 		t.Fatalf("after approval: %s %q", got.Status, got.Error)
 	}
-	// Three model calls of 100 in / 10 out at $1000 / $2000 per million.
-	if got.ModelCalls != 3 || got.InputTokens != 300 || got.OutputTokens != 30 || got.ModelSpec != "openai-compatible:fake" || got.CostUSD < 0.359 || got.CostUSD > 0.361 {
+	// Three model calls of 100 in (60 cached) / 10 out at $1000 ($100) / $2000
+	// per million, over both runs.
+	if got.ModelCalls != 3 || got.InputTokens != 300 || got.OutputTokens != 30 || got.ModelSpec != "openai-compatible:fake" || got.CostUSD < 0.197 || got.CostUSD > 0.199 {
 		t.Errorf("usage = calls %d, in %d, out %d, spec %q, cost %v", got.ModelCalls, got.InputTokens, got.OutputTokens, got.ModelSpec, got.CostUSD)
 	}
 	diff, _ := st.TaskDiff(ctx, tk.ID)
@@ -254,6 +255,7 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", n),
 			"type": "function", "function": map[string]any{"name": turn.name, "arguments": turn.args}}}}, "finish_reason": nil}}})
 	chunk(map[string]any{"id": "c", "object": "chat.completion.chunk", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}})
-	chunk(map[string]any{"id": "c", "object": "chat.completion.chunk", "choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}})
+	chunk(map[string]any{"id": "c", "object": "chat.completion.chunk", "choices": []any{}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110,
+		"prompt_tokens_details": map[string]any{"cached_tokens": 60}}})
 	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 }

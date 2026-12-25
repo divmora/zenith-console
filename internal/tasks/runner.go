@@ -362,7 +362,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	for k, v := range model.Env {
 		env[k] = v
 	}
-	exit, logs, runErr := sb.Run(ctx, r.zenithArgs(t, model.Spec, maxTokens), env, func(line []byte) {
+	exit, logs, runErr := sb.Run(ctx, r.zenithArgs(t, model, maxTokens), env, func(line []byte) {
 		var h eventHead
 		if err := json.Unmarshal(line, &h); err != nil || h.Type == "" {
 			log.Debug("not a zenith event", "line", truncate(string(line), 200))
@@ -403,7 +403,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 				f.Status, f.Error = string(res.Status), res.Error
 			}
 			f.Branch, f.CommitSHA = res.Branch, res.CommitSHA
-			f.Usage = r.usage(parent, res)
+			f.Usage = usage(res)
 			if res.CommitSHA != "" && res.BaseSHA != "" && f.Status != store.TaskCancelled {
 				r.collect(parent, log, sb, res, &f)
 			}
@@ -535,7 +535,7 @@ func (r *Runner) target(ctx context.Context, t store.Task) (target, error) {
 }
 
 // model is what a task runs with. A resumed task (planSpec set) keeps the
-// checkpoint's model; only its variables are looked up.
+// checkpoint's model; only its variables and prices are looked up.
 func (r *Runner) model(ctx context.Context, t store.Task, planSpec string) (models.Resolved, error) {
 	if r.Models == nil {
 		spec := cmpStr(t.Model, r.Cfg.DefaultModel)
@@ -545,14 +545,15 @@ func (r *Runner) model(ctx context.Context, t store.Task, planSpec string) (mode
 		return models.Resolved{Spec: spec, Env: map[string]string{}}, nil
 	}
 	if planSpec != "" {
+		prices := r.Models.PricesFor(ctx, planSpec)
 		if p, ok := r.Models.BySpec(ctx, planSpec); ok {
-			return models.Resolved{Env: r.Models.Env(p), Primary: p}, nil
+			return models.Resolved{Env: r.Models.Env(p), Primary: p, Prices: prices}, nil
 		}
 		res, err := r.Models.Resolve(ctx, "")
 		if err != nil && !errors.Is(err, models.ErrNoModel) {
 			return models.Resolved{}, err
 		}
-		return models.Resolved{Env: res.Env}, nil
+		return models.Resolved{Env: res.Env, Prices: prices}, nil
 	}
 	res, err := r.Models.Resolve(ctx, t.Model)
 	if len(res.Skipped) > 0 {
@@ -561,17 +562,32 @@ func (r *Runner) model(ctx context.Context, t store.Task, planSpec string) (mode
 	return res, err
 }
 
-// usage is the task's usage from zenith's result, with its cost at the
-// prices of the profile that ran it.
-func (r *Runner) usage(ctx context.Context, res protocol.Result) *store.TaskUsage {
-	u := &store.TaskUsage{ModelSpec: res.Model, InputTokens: int64(res.Usage.InputTokens), OutputTokens: int64(res.Usage.OutputTokens),
-		CachedTokens: int64(res.Usage.CachedInputTokens), ModelCalls: res.Usage.ModelCalls}
-	if r.Models != nil {
-		if p, ok := r.Models.BySpec(ctx, res.Model); ok {
-			u.CostUSD = models.Cost(p, u.InputTokens, u.OutputTokens)
+// costCurrency is the currency of the profiles' prices.
+const costCurrency = "USD"
+
+// usage is the task's usage and cost from zenith's result.
+func usage(res protocol.Result) *store.TaskUsage {
+	return &store.TaskUsage{ModelSpec: res.Model, InputTokens: int64(res.Usage.InputTokens), OutputTokens: int64(res.Usage.OutputTokens),
+		CachedTokens: int64(res.Usage.CachedInputTokens), ModelCalls: res.Usage.ModelCalls, CostUSD: costUSD(res.Usage)}
+}
+
+// costUSD is the cost zenith worked out at the prices it was given. When
+// a model without prices answered some calls zenith gives no total: then
+// it is the cost of the other models.
+func costUSD(u protocol.Usage) float64 {
+	if u.Currency != costCurrency {
+		return 0
+	}
+	if u.Cost != nil {
+		return *u.Cost
+	}
+	sum := 0.0
+	for _, m := range u.Models {
+		if m.Cost != nil {
+			sum += *m.Cost
 		}
 	}
-	return u
+	return sum
 }
 
 // executorAllowed checks the licence for paid executors: Kubernetes needs
@@ -604,11 +620,17 @@ func (r *Runner) passEnv() map[string]string {
 
 // zenithArgs are the arguments for this run of the task: a new run (with
 // a plan first when asked), or a resume after plan review.
-func (r *Runner) zenithArgs(t store.Task, spec string, maxTokens int64) []string {
+func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64) []string {
 	common := []string{"--events", "-", "--events-level", "full", "--result", resultPath,
 		"--timeout", max(r.Cfg.TaskTimeout-2*time.Minute, time.Minute).String()}
 	if maxTokens > 0 {
 		common = append(common, "--max-tokens", strconv.FormatInt(maxTokens, 10))
+	}
+	for _, p := range model.Prices {
+		common = append(common, "--price", p)
+	}
+	if len(model.Prices) > 0 {
+		common = append(common, "--price-currency", costCurrency)
 	}
 	switch t.ResumeAction {
 	case store.ResumeApprove:
@@ -627,8 +649,8 @@ func (r *Runner) zenithArgs(t store.Task, spec string, maxTokens int64) []string
 	if t.Persona != "" {
 		args = append(args, "--persona", t.Persona)
 	}
-	if spec != "" {
-		args = append(args, "--model", spec)
+	if model.Spec != "" {
+		args = append(args, "--model", model.Spec)
 	}
 	if t.ApprovePlan {
 		args = append(args, "--approve-plan", "--checkpoint", checkpointPath)

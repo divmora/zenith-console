@@ -202,6 +202,8 @@ export interface ModelProfile {
   region?: string;
   input_price: number;
   output_price: number;
+  cached_input_price?: number; // unset = the input price
+  cache_write_price?: number;
   key_set: boolean;
 }
 

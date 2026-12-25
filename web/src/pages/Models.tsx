@@ -85,7 +85,7 @@ export default function ModelsPage() {
                         </span>
                       </TableCell>
                       <TableCell className="text-right text-xs">
-                        {p.input_price || p.output_price ? `$${p.input_price} in · $${p.output_price} out` : <span className="text-muted-foreground">not set</span>}
+                        <Prices profile={p} />
                       </TableCell>
                       <TableCell className="text-center">
                         <input
@@ -147,6 +147,20 @@ export default function ModelsPage() {
   );
 }
 
+function Prices({ profile: p }: { profile: ModelProfile }) {
+  if (!p.input_price && !p.output_price && !p.cached_input_price && !p.cache_write_price) return <span className="text-muted-foreground">not set</span>;
+  const cache = [
+    p.cached_input_price !== undefined && `$${p.cached_input_price} cached`,
+    p.cache_write_price !== undefined && `$${p.cache_write_price} cache write`,
+  ].filter(Boolean);
+  return (
+    <>
+      ${p.input_price} in · ${p.output_price} out
+      {cache.length > 0 && <span className="block text-muted-foreground">{cache.join(" · ")}</span>}
+    </>
+  );
+}
+
 function keyLabel(p: ModelProfile, data: ModelsList): string {
   if (p.provider === "bedrock") return "AWS credentials";
   const prov = data.providers.find((x) => x.name === p.provider);
@@ -172,6 +186,8 @@ function ModelForm({
   const [region, setRegion] = useState(editing?.region ?? "");
   const [inPrice, setInPrice] = useState(String(editing?.input_price ?? ""));
   const [outPrice, setOutPrice] = useState(String(editing?.output_price ?? ""));
+  const [cachedPrice, setCachedPrice] = useState(String(editing?.cached_input_price ?? ""));
+  const [writePrice, setWritePrice] = useState(String(editing?.cache_write_price ?? ""));
   const prov = data.providers.find((p) => p.name === provider);
 
   async function submit(e: FormEvent) {
@@ -184,6 +200,8 @@ function ModelForm({
       region: provider === "bedrock" ? region.trim() : "",
       input_price: Number(inPrice) || 0,
       output_price: Number(outPrice) || 0,
+      cached_input_price: cachedPrice === "" ? null : Number(cachedPrice),
+      cache_write_price: writePrice === "" ? null : Number(writePrice),
     });
     if (ok) {
       onDone();
@@ -240,6 +258,12 @@ function ModelForm({
           </Field>
           <Field label="Output price" htmlFor="m-out" hint="USD per million tokens.">
             <Input id="m-out" type="number" min="0" step="any" value={outPrice} onChange={(e) => setOutPrice(e.target.value)} />
+          </Field>
+          <Field label="Cached input price (optional)" htmlFor="m-cached" hint="Input read from the prompt cache. Empty: the input price.">
+            <Input id="m-cached" type="number" min="0" step="any" value={cachedPrice} onChange={(e) => setCachedPrice(e.target.value)} />
+          </Field>
+          <Field label="Cache write price (optional)" htmlFor="m-write" hint="Input written to the prompt cache. Empty: the input price.">
+            <Input id="m-write" type="number" min="0" step="any" value={writePrice} onChange={(e) => setWritePrice(e.target.value)} />
           </Field>
           <div className="flex items-end gap-2 sm:col-span-3">
             <Button type="submit">{editing ? "Save" : "Add model"}</Button>

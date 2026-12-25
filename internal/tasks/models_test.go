@@ -2,10 +2,13 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/divmora/zenith/pkg/protocol"
 
 	"github.com/divmora/zenith-console/internal/ee/license/licensetest"
 	"github.com/divmora/zenith-console/internal/executor/executortest"
@@ -15,7 +18,8 @@ import (
 
 func usageResult(seq int) []byte {
 	return ev(seq, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "done", "task": "t", "model": "anthropic:claude-x,bedrock:q",
-		"steps": 3, "usage": map[string]any{"input_tokens": 2_000_000, "output_tokens": 100_000, "cached_input_tokens": 1_500_000, "model_calls": 7}, "limits": map[string]any{}}})
+		"steps": 3, "usage": map[string]any{"input_tokens": 2_000_000, "output_tokens": 100_000, "cached_input_tokens": 1_500_000, "model_calls": 7,
+			"cost": 3.45, "currency": "USD"}, "limits": map[string]any{}}})
 }
 
 func TestModelProfilesUsageAndCost(t *testing.T) {
@@ -23,7 +27,7 @@ func TestModelProfilesUsageAndCost(t *testing.T) {
 	e := setup(t, nil, vars)
 	ctx := context.Background()
 	e.r.Models = &models.Service{Store: e.st, Getenv: func(k string) string { return vars[k] }}
-	_, _ = e.st.PutModelProfile(ctx, store.ModelProfile{Name: "claude", Provider: "anthropic", Model: "claude-x", InputPrice: 3, OutputPrice: 15})
+	_, _ = e.st.PutModelProfile(ctx, store.ModelProfile{Name: "claude", Provider: "anthropic", Model: "claude-x", InputPrice: 3, OutputPrice: 15, CachedInputPrice: new(0.3)})
 	_, _ = e.st.PutModelProfile(ctx, store.ModelProfile{Name: "qwen", Provider: "bedrock", Model: "q", Region: "us-west-2"})
 	if err := e.r.Models.SetChoice(ctx, models.Choice{Default: "qwen", Fallback: []string{"qwen"}}); err == nil {
 		t.Error("the default listed again as a fallback was accepted")
@@ -37,15 +41,16 @@ func TestModelProfilesUsageAndCost(t *testing.T) {
 	got := e.wait(t, tk.ID, finished)
 	call := e.fake.CallsSeen()[0]
 	args := strings.Join(call.Args, " ")
-	if !strings.Contains(args, "--model anthropic:claude-x,bedrock:q") || strings.Contains(args, "--max-tokens") {
+	if !strings.Contains(args, "--model anthropic:claude-x,bedrock:q") || strings.Contains(args, "--max-tokens") ||
+		!strings.Contains(args, "--price anthropic:claude-x=3,0.3,3,15 --price-currency USD") || strings.Count(args, "--price ") != 1 {
 		t.Errorf("args = %q", args)
 	}
 	if call.Env["ANTHROPIC_API_KEY"] != "sk-ant" || call.Env["AWS_REGION"] != "us-west-2" || call.Env["AWS_ACCESS_KEY_ID"] != "AKIA" || call.Env["GH_TOKEN"] != "" {
 		t.Errorf("env = %v", call.Env)
 	}
-	// 2M input at $3/M + 0.1M output at $15/M = $7.50, priced by the profile that ran it.
+	// The cost is zenith's: 0.5M input at $3/M, 1.5M cached at $0.3/M and 0.1M output at $15/M.
 	if got.InputTokens != 2_000_000 || got.OutputTokens != 100_000 || got.CachedTokens != 1_500_000 || got.ModelCalls != 7 ||
-		got.ModelSpec != "anthropic:claude-x,bedrock:q" || got.CostUSD != 7.5 {
+		got.ModelSpec != "anthropic:claude-x,bedrock:q" || got.CostUSD != 3.45 {
 		t.Errorf("usage = %+v", got)
 	}
 
@@ -54,6 +59,47 @@ func TestModelProfilesUsageAndCost(t *testing.T) {
 	e.r.Wake()
 	if g := e.wait(t, bad.ID, finished); g.Status != store.TaskError || !strings.Contains(g.Error, `no model "gone"`) {
 		t.Errorf("unknown model: %+v", g)
+	}
+}
+
+func TestCostUSD(t *testing.T) {
+	usage := func(js string) protocol.Usage {
+		var u protocol.Usage
+		if err := json.Unmarshal([]byte(js), &u); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	for js, want := range map[string]float64{
+		`{"input_tokens":5}`:                              0,
+		`{"input_tokens":5,"cost":0.25,"currency":"USD"}`: 0.25,
+		`{"input_tokens":5,"cost":0.25,"currency":"EUR"}`: 0,
+		// No total: the second model has no prices.
+		`{"input_tokens":5,"currency":"USD","models":[{"model":"a:a","cost":0.5},{"model":"b:b"},{"model":"c:c","cost":0.25}]}`: 0.75,
+	} {
+		if got := costUSD(usage(js)); got != want {
+			t.Errorf("costUSD(%s) = %v, want %v", js, got, want)
+		}
+	}
+}
+
+// A plan's second run gets the prices of the checkpoint's models.
+func TestResumeKeepsPrices(t *testing.T) {
+	e := setup(t, nil, nil)
+	ctx := context.Background()
+	e.r.Models = &models.Service{Store: e.st, Getenv: func(string) string { return "" }}
+	_, _ = e.st.PutModelProfile(ctx, store.ModelProfile{Name: "a", Provider: "openai", Model: "a", InputPrice: 1, OutputPrice: 2})
+	_, _ = e.st.PutModelProfile(ctx, store.ModelProfile{Name: "b", Provider: "bedrock", Model: "b", InputPrice: 3, OutputPrice: 4, CachedInputPrice: new(0.5)})
+	for _, action := range []string{store.ResumeApprove, store.ResumeFeedback} {
+		tk := store.Task{ResumeAction: action, ResumeText: "x"}
+		m, err := e.r.model(ctx, tk, "openai:a,bedrock:b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := strings.Join(e.r.zenithArgs(tk, m, 0), " ")
+		if !strings.Contains(args, "--price openai:a=1,1,1,2 --price bedrock:b=3,0.5,3,4 --price-currency USD") || strings.Contains(args, "--model") {
+			t.Errorf("%s args = %q", action, args)
+		}
 	}
 }
 
