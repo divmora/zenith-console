@@ -58,6 +58,8 @@ must_fail "/metrics is off without a token" "${min[@]}" --set serviceMonitor.ena
 must_fail "sandboxes.createNamespace needs" "${min[@]}" --set sandboxes.createNamespace=true
 must_fail "/secret/secret" "${min[@]}" --set secret.secret=short
 must_fail "/sandboxes/passEnv" "${min[@]}" --set "sandboxes.passEnv={ZENITH_CONSOLE_SECRET}"
+must_fail "sandboxes.egressAllow needs" "${min[@]}" --set "sandboxes.egressAllow={github.com}" --set sandboxes.networkPolicy.enabled=false
+must_fail "/sandboxes/egressAllow" "${min[@]}" --set "sandboxes.egressAllow={https://github.com}"
 must_fail "/sandboxes/tolerations" "${min[@]}" --set "sandboxes.tolerations[0].kye=dedicated"
 must_fail "/sandboxes/networkPolicy/blockedCidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedCidrs={fc00::/7}"
 must_fail "/sandboxes/networkPolicy/blockedIpv6Cidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedIpv6Cidrs={10.0.0.0/8}"
@@ -100,6 +102,22 @@ render --set sandboxes.networkPolicy.restrictEgress=true \
 has egress 'policyTypes: ["Ingress", "Egress"]'
 [[ "$(grep -A3 'cidr: 0.0.0.0/0' "$OUT/egress.yaml" | tr -s ' \n' ' ')" == *"except: - 10.0.0.0/8 - ipBlock:"* ]]
 [[ "$(grep -A3 'cidr: ::/0' "$OUT/egress.yaml" | tr -s ' \n' ' ')" == *"except: - fc00::/7 ports:"* ]]
+# The egress allowlist: sandboxes reach only the proxies' port, and what
+# restrictEgress allows goes to the proxies.
+hasnt min 'ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW'
+hasnt min 'egress-proxies'
+render --set "sandboxes.egressAllow={github.com,*.example.com}" --set sandboxes.networkPolicy.restrictEgress=true \
+  --set image.repository=registry.example.com/console --set image.tag=1.2.3 > "$OUT/allow.yaml"
+has allow 'value: "github.com,*.example.com"'
+[[ "$(grep -A1 'name: ZENITH_CONSOLE_EGRESS_IMAGE' "$OUT/allow.yaml")" == *'value: "registry.example.com/console:1.2.3"'* ]]
+awk '/^# Every|name: ci-zenith-console-sandboxes$/ {p=1} /^---/ {p=0} p' "$OUT/allow.yaml" > "$OUT/confined.yaml"
+has confined 'port: 3128'
+hasnt confined 'cidr:'
+hasnt confined 'port: 53'
+hasnt confined 'port: 3129'
+awk '/name: ci-zenith-console-egress-proxies$/ {p=1} /^---/ {p=0} p' "$OUT/allow.yaml" > "$OUT/proxies.yaml"
+has proxies 'port: 3129'
+has proxies 'cidr: 0.0.0.0/0'
 # The Ingress host is the public URL's, without the port.
 render --set ingress.enabled=true --set console.publicUrl=https://zenith.example.com:8443 \
   --show-only templates/ingress.yaml > "$OUT/ingress.yaml"

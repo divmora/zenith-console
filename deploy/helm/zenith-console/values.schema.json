@@ -332,6 +332,13 @@
             }
           }
         },
+        "egressAllow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*\\.)?[A-Za-z0-9_.-]+(:[0-9]+)?$|^\\[?[0-9A-Fa-f:.]+\\]?(:[0-9]+)?$"
+          }
+        },
         "networkPolicy": {
           "type": "object",
           "additionalProperties": false,

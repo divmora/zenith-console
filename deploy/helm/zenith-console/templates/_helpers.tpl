@@ -139,11 +139,41 @@ Fail early on values that would start a console that can't work.
 {{- if and .Values.sandboxes.createNamespace (eq (include "zc.sandboxNamespace" .) .Release.Namespace) }}
 {{- fail "sandboxes.createNamespace needs sandboxes.namespace, other than the release namespace" }}
 {{- end }}
-{{- $managed := list "ZENITH_CONSOLE_EXECUTOR" "ZENITH_CONSOLE_KUBE_NAMESPACE" "ZENITH_CONSOLE_KUBE_SERVICE_ACCOUNT" "ZENITH_CONSOLE_PUBLIC_URL" "ZENITH_CONSOLE_ADDR" }}
+{{- if and .Values.sandboxes.egressAllow (not .Values.sandboxes.networkPolicy.enabled) }}
+{{- fail "sandboxes.egressAllow needs sandboxes.networkPolicy.enabled: the network policy is what keeps sandboxes to the allowlist" }}
+{{- end }}
+{{- $managed := list "ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW" "ZENITH_CONSOLE_EGRESS_IMAGE" "ZENITH_CONSOLE_EXECUTOR" "ZENITH_CONSOLE_KUBE_NAMESPACE" "ZENITH_CONSOLE_KUBE_SERVICE_ACCOUNT" "ZENITH_CONSOLE_PUBLIC_URL" "ZENITH_CONSOLE_ADDR" }}
 {{- range $k, $v := .Values.console.env }}
 {{- if has $k $managed }}
 {{- fail (printf "console.env.%s: the chart sets this variable itself" $k) }}
 {{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Egress rules of networkPolicy.restrictEgress: DNS, public HTTPS and extraEgress. */}}
+{{- define "zc.publicEgress" -}}
+- to:
+    {{- toYaml (list .dnsSelector) | nindent 4 }}
+  ports:
+    - { port: 53, protocol: UDP }
+    - { port: 53, protocol: TCP }
+- to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        {{- with .blockedCidrs }}
+        except:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+    - ipBlock:
+        cidr: ::/0
+        {{- with .blockedIpv6Cidrs }}
+        except:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+  ports:
+    - { port: 443, protocol: TCP }
+{{- with .extraEgress }}
+{{ toYaml . }}
 {{- end }}
 {{- end }}
 
@@ -184,6 +214,12 @@ Fail early on values that would start a console that can't work.
   value: {{ .cloneDepth | int | quote }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_MAX_CONCURRENCY" "value" (int .maxConcurrency)) }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_SANDBOX_PASS_ENV" "value" (join "," .passEnv)) }}
+{{- with .egressAllow }}
+- name: ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW
+  value: {{ join "," . | quote }}
+- name: ZENITH_CONSOLE_EGRESS_IMAGE
+  value: {{ include "zc.image" $ | quote }}
+{{- end }}
 {{- end }}
 {{- with .Values.oidc }}
 - name: ZENITH_CONSOLE_OIDC_ISSUER

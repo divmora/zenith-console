@@ -139,12 +139,21 @@ sandboxes:
   # example GOPROXY. The proxy variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY)
   # also reach the clone and publishing. Model keys don't belong here: model profiles pass them.
   passEnv: []
+  # The only hosts sandboxes may reach, through a proxy the console starts next
+  # to each sandbox (a small pod from the console's image). Empty: no limit by
+  # host name. Needs a licence with the `egress` feature, networkPolicy.enabled
+  # and a network plugin that enforces egress policies: tasks fail without them.
+  # List everything tasks need: the code host and its API, the model's API,
+  # package registries. "github.com" means ports 80 and 443, "*.example.com"
+  # the subdomains of example.com, "registry.internal:8443" one other port.
+  egressAllow: []
   networkPolicy:
     # Sandboxes accept no connections.
     enabled: true
     # Also limit what they can reach: DNS, plus HTTPS to public addresses only
     # (no cloud metadata endpoint, no private ranges). Add a private code host,
-    # model gateway or package registry under extraEgress.
+    # model gateway or package registry under extraEgress. With egressAllow,
+    # sandboxes reach only their proxy, and these rules apply to the proxy.
     restrictEgress: false
     dnsSelector:
       namespaceSelector: {}

@@ -16,6 +16,7 @@ import (
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/config"
 	"github.com/divmora/zenith-console/internal/ee/license"
+	"github.com/divmora/zenith-console/internal/egress"
 	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/server"
@@ -62,6 +63,11 @@ func run(args []string) int {
 			return 1
 		}
 		log.Info("database is up to date")
+	case "egress-proxy":
+		if err := egressProxy(args[1:], log); err != nil {
+			log.Error("egress proxy", "error", err)
+			return 1
+		}
 	case "version", "--version", "-v":
 		fmt.Println(version.Version)
 	case "help", "--help", "-h":
@@ -71,6 +77,17 @@ func run(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// egressProxy runs in the containers the executors start next to sandboxes
+// limited to an allowlist; "wait" returns once that proxy is up.
+func egressProxy(args []string, log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if len(args) > 0 && args[0] == "wait" {
+		return egress.Wait(ctx)
+	}
+	return egress.Serve(ctx, os.Getenv, log)
 }
 
 func serve(log *slog.Logger) error {
@@ -102,16 +119,25 @@ func serve(log *slog.Logger) error {
 	}
 	sb := cfg.Sandbox
 	proxyEnv := sb.ProxyEnv(os.Getenv)
+	// A sandbox may outlive its task's timeout a little, to be read out.
+	maxLifetime := sb.TaskTimeout + 15*time.Minute
+	var limit *executor.Egress
+	if !sb.EgressAllow.Empty() {
+		limit = &executor.Egress{Allow: sb.EgressAllow, Image: sb.EgressImage, Lifetime: maxLifetime}
+		if !lic.Has(license.Egress) {
+			log.Warn("the sandbox egress allowlist needs a Divmora licence with the egress feature: tasks will not start until one is installed or the allowlist is unset")
+		}
+	}
 	var exec executor.Executor = &executor.Docker{Binary: sb.Docker, Network: sb.Network, CPUs: sb.CPUs, Memory: sb.Memory, PIDs: sb.PIDs,
-		ExtraEnv: proxyEnv}
+		ExtraEnv: proxyEnv, Egress: limit}
 	if sb.Executor == "kubernetes" {
 		k, err := executor.NewKubernetes(sb.Kube.Kubeconfig)
 		if err != nil {
 			return err
 		}
 		k.Namespace, k.ServiceAccount, k.CPU, k.Memory = sb.Kube.Namespace, sb.Kube.ServiceAccount, sb.CPUs, sb.Memory
-		k.EphemeralStorage, k.NodeSelector, k.MaxLifetime = sb.Kube.EphemeralStorage, sb.Kube.NodeSelector, sb.TaskTimeout+15*time.Minute
-		k.Tolerations, k.ExtraEnv = sb.Kube.Tolerations, proxyEnv
+		k.EphemeralStorage, k.NodeSelector, k.MaxLifetime = sb.Kube.EphemeralStorage, sb.Kube.NodeSelector, maxLifetime
+		k.Tolerations, k.ExtraEnv, k.Egress = sb.Kube.Tolerations, proxyEnv, limit
 		exec = k
 		if !lic.Has(license.Kubernetes) {
 			log.Warn("the Kubernetes executor needs a Divmora licence with the kubernetes feature: tasks will not start until one is installed")
@@ -121,11 +147,11 @@ func serve(log *slog.Logger) error {
 		Store: db, Lic: lic, Log: log,
 		Exec: exec,
 		Cfg: tasks.Config{Image: sb.Image, DefaultModel: sb.DefaultModel, PassEnv: sb.PassEnv,
-			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency, CloneDepth: sb.CloneDepth},
+			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency, CloneDepth: sb.CloneDepth, EgressLimited: limit != nil},
 		PublicURL: cfg.PublicURL,
 		Models:    &models.Service{Store: db, Getenv: os.Getenv, LegacySpec: sb.DefaultModel},
 	}
-	log.Info("sandbox", "executor", exec.Name(), "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv)
+	log.Info("sandbox", "executor", exec.Name(), "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv, "egress_allow", sb.EgressAllow.String())
 	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv,
 		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel, Models: runner.Models,
 		Metrics: server.NewMetrics(db, lic), MetricsToken: cfg.MetricsToken}

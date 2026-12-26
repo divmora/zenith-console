@@ -31,6 +31,8 @@ internal/hosts/       code host APIs the console calls itself: issue comments (t
 internal/executor/    sandboxes: Docker (volume per task, clone container with the token, zenith container
                       without it) and Kubernetes (pod per step, every step through exec, secrets on the exec's
                       stdin); executortest/ is a scripted fake
+internal/egress/      the sandboxes' egress allowlist and the proxy that applies it (`zenith-console egress-proxy`, run by
+                      the executors from the console's own image)
 internal/store/       Store interface, Memory (tests), Postgres (pgx) with embedded migrations
                       applied under an advisory lock
 deploy/helm/          Helm chart (version = console version, bumped by release-please; published to
@@ -62,6 +64,10 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
 - **Clones are shallow** (`CLONE_DEPTH`): a step that builds on an older commit names it in `Job.Commit`, and the clone
   step fetches more of the branch until it has it. Never fetch that commit by SHA: a commit force-pushed off the
   branch must stay missing, so its history isn't published again.
+- **Egress allowlist** (`egress` feature): fails closed. Tasks never run without a configured allowlist (no licence,
+  old Docker, a NetworkPolicy that isn't in force: the task fails), nothing is allowed that isn't listed, and
+  the sandbox gets only its own proxy's variables. The network does the confining, the variables only help programs find
+  the proxy. `egress.CanaryPort` must be open on the proxies' policy and closed on the sandboxes'.
 - **Plan review:** `run --approve-plan --checkpoint /workspace/checkpoint.json`; on exit 10 the runner reads the
   checkpoint out and stores it. Approve/feedback queues the task again; the next sandbox checks out the checkpoint's
   base commit, writes the checkpoint back and runs `zenith resume`. zenith numbers events from 1 per invocation: the
@@ -100,6 +106,8 @@ network gateway> go test -run TestKubernetesRunsZenith ./internal/executor/
 ZENITH_CONSOLE_TEST_DOCKER=1 go test ./internal/executor/ ./internal/tasks/
                 # the real zenith image with a fake model: a public repo (executor), and plan → approve →
                 # publish against a local HTTPS git server and a fake GitHub API (tasks)
+ZENITH_CONSOLE_TEST_DOCKER=1 ZENITH_CONSOLE_TEST_EGRESS_IMAGE=zenith-console:dev go test -run TestDockerEgress ./internal/executor/
+                # the egress allowlist, with an image of this console (docker build -t zenith-console:dev .)
 make lint       # golangci-lint v2, as in CI
 make helm-lint  # lint, render and validate the Helm chart (helm, kubeconform)
 make build

@@ -35,6 +35,7 @@ services:
     environment:
       ZENITH_CONSOLE_DATABASE_URL: postgres://zc:zc@postgres:5432/zc?sslmode=disable
       ZENITH_CONSOLE_PUBLIC_URL: ${ZENITH_CONSOLE_PUBLIC_URL:-http://localhost:8080}
+      ZENITH_CONSOLE_EGRESS_IMAGE: ghcr.io/divmora/zenith-console:dev
 
 volumes:
   pgdata:

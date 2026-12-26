@@ -16,6 +16,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/divmora/zenith-console/internal/egress"
+	"github.com/divmora/zenith-console/internal/version"
 )
 
 // Prefix starts every environment variable the console reads.
@@ -91,6 +94,11 @@ type Sandbox struct {
 	// reach the clone and publishing (see ProxyEnv). Until the model proxy
 	// (C4) this is how the agent reaches its model.
 	PassEnv []string
+	// EgressAllow lists the only hosts sandboxes may reach (empty = no
+	// limit). Needs the egress licence feature.
+	EgressAllow egress.Allowlist
+	// EgressImage is the image the egress proxies run from: the console's.
+	EgressImage string
 }
 
 // proxyVars are the variables that tell git and zenith which proxy to use.
@@ -176,6 +184,7 @@ func Load(getenv func(string) string) (*Config, error) {
 			DefaultModel: get("DEFAULT_MODEL"),
 			PassEnv:      list(get("SANDBOX_PASS_ENV")),
 			Executor:     firstNonEmpty(get("EXECUTOR"), "docker"),
+			EgressImage:  firstNonEmpty(get("EGRESS_IMAGE"), releasedImage(version.Version)),
 			Kube: Kube{
 				Kubeconfig:       get("KUBECONFIG"),
 				Namespace:        firstNonEmpty(get("KUBE_NAMESPACE"), inClusterNamespace(), "default"),
@@ -252,6 +261,21 @@ func Load(getenv func(string) string) (*Config, error) {
 	if c.Sandbox.Executor != "docker" && c.Sandbox.Executor != "kubernetes" {
 		errs = append(errs, fmt.Errorf("%sEXECUTOR must be docker or kubernetes, got %q", Prefix, c.Sandbox.Executor))
 	}
+	if v := get("SANDBOX_EGRESS_ALLOW"); v != "" {
+		var err error
+		sb := &c.Sandbox
+		if sb.EgressAllow, err = egress.Parse(list(v)); err != nil {
+			errs = append(errs, fmt.Errorf("%sSANDBOX_EGRESS_ALLOW: %w", Prefix, err))
+		} else if sb.EgressAllow.Empty() {
+			errs = append(errs, fmt.Errorf("%sSANDBOX_EGRESS_ALLOW names no host", Prefix))
+		}
+		if sb.EgressImage == "" {
+			errs = append(errs, fmt.Errorf("%sSANDBOX_EGRESS_ALLOW needs %sEGRESS_IMAGE, the console's own image: this is not a released build", Prefix, Prefix))
+		}
+		if n := sb.Network; sb.Executor == "docker" && (n == "host" || n == "none" || strings.HasPrefix(n, "container:")) {
+			errs = append(errs, fmt.Errorf("%sSANDBOX_EGRESS_ALLOW doesn't work with %sSANDBOX_NETWORK=%s: name a bridge network or leave it unset", Prefix, Prefix, n))
+		}
+	}
 	if v := get("KUBE_NODE_SELECTOR"); v != "" {
 		c.Sandbox.Kube.NodeSelector = map[string]string{}
 		for _, kv := range list(v) {
@@ -318,6 +342,15 @@ func DatabaseURLFromEnv() (string, error) {
 		return "", errors.New(Prefix + "DATABASE_URL is required")
 	}
 	return u, nil
+}
+
+// releasedImage is the console image of a released version, "" for a
+// development build.
+func releasedImage(v string) string {
+	if v == "" || strings.Contains(v, "-") {
+		return ""
+	}
+	return "ghcr.io/divmora/zenith-console:" + strings.TrimPrefix(v, "v")
 }
 
 // inClusterNamespace is the console's own namespace when it runs in a pod.

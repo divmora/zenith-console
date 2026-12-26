@@ -56,6 +56,12 @@ keys. To try the chart without a database of your own, set `postgresql.enabled: 
   only DNS and HTTPS to public addresses; add private hosts under `extraEgress`. If your pods, nodes or private
   services have public IPv6 addresses, as on AWS, add your network's IPv6 ranges to `blockedIpv6Cidrs` (setting it
   replaces the defaults, so keep those too). Network policies need a network plugin that enforces them.
+- **Egress allowlist** (needs the `egress` licence feature): `sandboxes.egressAllow: [github.com, api.github.com,
+  api.anthropic.com]` limits sandboxes to those hosts, by name. The console starts a small proxy pod next to each
+  sandbox, and the chart's network policy lets sandboxes connect to nothing else, DNS included. Before each task the
+  console checks that this holds, and fails the task when the network plugin doesn't enforce it. `restrictEgress`
+  then applies to the proxies: a private host needs both `egressAllow` and `extraEgress`. Kubernetes always lets a
+  pod reach its own node. See [the console's README](https://github.com/divmora/zenith-console#egress-allowlist-paid).
 - **With your own Secret** (`secret.existingSecret`), restart the console after changing it
   (`kubectl rollout restart`).
 
@@ -86,6 +92,7 @@ keys. To try the chart without a database of your own, set `postgresql.enabled: 
 | `sandboxes.tolerations` | `[]` | for sandbox pods, to run them on tainted nodes. The top-level `tolerations` are the console's own |
 | `sandboxes.taskTimeout`, `maxConcurrency`, `passEnv` | `1h`, `0`, `[]` | |
 | `sandboxes.cloneDepth` | `50` | commits of history each sandbox clones; `0` clones all of it |
+| `sandboxes.egressAllow` | `[]` | the only hosts sandboxes may reach; needs the `egress` licence feature |
 | `sandboxes.networkPolicy.*` | no ingress | `restrictEgress`, `blockedCidrs` (IPv4), `blockedIpv6Cidrs`, `extraEgress` |
 | `service.*`, `ingress.*` | ClusterIP :80, off | `ingress.host` defaults to the host of `console.publicUrl` |
 | `resources`, `podSecurityContext`, `securityContext`, scheduling, `extraEnv`, `extraVolumes`, probes | | read-only root filesystem, non-root |
