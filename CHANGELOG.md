@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.4.0](https://github.com/divmora/zenith-console/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* **executor:** limit sandboxes to an egress allowlist ([#59](https://github.com/divmora/zenith-console/issues/59)) ([54a0ae0](https://github.com/divmora/zenith-console/commit/54a0ae0e8dc97c3061f8f6dbb52430f8fd322416)), refs [#41](https://github.com/divmora/zenith-console/issues/41)
+* **executor:** support tolerations for Kubernetes sandbox pods ([#58](https://github.com/divmora/zenith-console/issues/58)) ([7c8db8d](https://github.com/divmora/zenith-console/commit/7c8db8dbef087a0306d8318313d902b547c4e01e)), refs [#39](https://github.com/divmora/zenith-console/issues/39)
+
+
+### Bug Fixes
+
+* **deploy:** allow HTTPS to public IPv6 addresses with restrictEgress ([#44](https://github.com/divmora/zenith-console/issues/44)) ([7219680](https://github.com/divmora/zenith-console/commit/7219680a94bc978972af0385f7e7ab71d821837a)), refs [#38](https://github.com/divmora/zenith-console/issues/38)
+* **deps:** update zenith to 0.4.2 ([#57](https://github.com/divmora/zenith-console/issues/57)) ([b488b1d](https://github.com/divmora/zenith-console/commit/b488b1d97578190a78d6964afdf90be13c6f5d80))
+* **models:** charge cached tokens at the cached price ([#47](https://github.com/divmora/zenith-console/issues/47)) ([0ee280e](https://github.com/divmora/zenith-console/commit/0ee280e7b24476d7308ff8a2bf222204153a14cf))
+* **tasks:** accept every saved model profile name ([#42](https://github.com/divmora/zenith-console/issues/42)) ([0cef640](https://github.com/divmora/zenith-console/commit/0cef640cb4ffa3d2cf37565f6b289923a7c0bf7f)), refs [#35](https://github.com/divmora/zenith-console/issues/35)
+* **tasks:** clone only recent history into sandboxes ([#46](https://github.com/divmora/zenith-console/issues/46)) ([2bff47d](https://github.com/divmora/zenith-console/commit/2bff47dfd85530902bd2aa8d6fa8185a46295e10)), refs [#40](https://github.com/divmora/zenith-console/issues/40)
+* **tasks:** use the sandbox proxy variables for the clone ([#45](https://github.com/divmora/zenith-console/issues/45)) ([5ef24ec](https://github.com/divmora/zenith-console/commit/5ef24ec3eb50f89a3b07027440c1f09f71df8bbf)), refs [#37](https://github.com/divmora/zenith-console/issues/37)
+
 ## [0.3.0](https://github.com/divmora/zenith-console/compare/v0.2.0...v0.3.0) (2026-12-25)
 
 
