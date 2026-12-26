@@ -54,6 +54,8 @@ export interface Task {
   host_id?: string;
   repo_path: string;
   base_branch: string;
+  kind?: "scan";
+  finding_id?: string;
   task: string;
   persona?: string;
   model?: string;
@@ -75,7 +77,7 @@ export interface Task {
   has_bundle: boolean;
   has_checkpoint: boolean;
   approve_plan?: boolean;
-  source?: "issue" | "schedule";
+  source?: "issue" | "schedule" | "finding";
   model_spec?: string;
   input_tokens: number;
   output_tokens: number;
@@ -135,6 +137,7 @@ export interface Result {
   uncovered_files?: string[];
   files_by_commands?: string[];
   secret_findings?: { path: string; line: number; rule: string }[];
+  findings?: ReportedFinding[];
   steps: number;
   usage: Usage;
   started_at?: string;
@@ -154,8 +157,76 @@ export interface ZenithEvent {
   usage?: Usage;
   commit?: { sha: string; branch?: string; message?: string; files?: string[] };
   check?: Check;
+  finding?: ReportedFinding;
   result?: Result;
 }
+
+export type Severity = "critical" | "high" | "medium" | "low";
+export type FindingStatus = "open" | "in_progress" | "fixed" | "dismissed";
+
+// ReportedFinding is a problem as zenith reports it.
+export interface ReportedFinding {
+  fingerprint: string;
+  title: string;
+  category: string;
+  severity: Severity;
+  confidence: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+  evidence: string;
+  description: string;
+  suggested_fix: string;
+  how_to_check: string;
+}
+
+export interface Finding extends ReportedFinding {
+  id: string;
+  repo_id: string;
+  repo_path: string;
+  persona?: string;
+  base_branch: string;
+  base_sha?: string;
+  scan_task_id?: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  status: FindingStatus;
+  task_id?: string;
+  started_by?: string;
+  started_at?: string;
+  pr_url?: string;
+  pr_number?: number;
+  pr_state?: "open" | "merged" | "closed";
+  dismissed_by?: string;
+  dismissed_at?: string;
+  dismiss_reason?: string;
+  fixed_at?: string;
+}
+
+export const SEVERITIES: { value: Severity; label: string }[] = [
+  { value: "critical", label: "Critical" },
+  { value: "high", label: "High" },
+  { value: "medium", label: "Medium" },
+  { value: "low", label: "Low" },
+];
+
+export const FINDING_STATUSES: { value: FindingStatus; label: string }[] = [
+  { value: "open", label: "Open" },
+  { value: "in_progress", label: "In progress" },
+  { value: "fixed", label: "Fixed" },
+  { value: "dismissed", label: "Dismissed" },
+];
+
+export const FINDING_CATEGORIES: { value: string; label: string }[] = [
+  { value: "security", label: "Security" },
+  { value: "bug", label: "Bug" },
+  { value: "performance", label: "Performance" },
+  { value: "ux", label: "UX" },
+  { value: "maintainability", label: "Maintainability" },
+  { value: "tests", label: "Tests" },
+  { value: "docs", label: "Documentation" },
+  { value: "other", label: "Other" },
+];
 
 export interface LicenseStatus {
   state: "none" | "active" | "grace" | "expired" | "invalid";

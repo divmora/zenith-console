@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/divmora/zenith/pkg/protocol"
+
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/auth/authtest"
 	"github.com/divmora/zenith-console/internal/config"
@@ -49,6 +51,7 @@ func TestDevServe(t *testing.T) {
 	}
 	vars := map[string]string{"GITHUB_TOKEN": "x", "GITHUB_WEBHOOK_SECRET": "dev-webhook-secret-123"}
 	h, _ := st.CreateHost(ctx, store.Host{Platform: store.PlatformGitHub, Name: "GitHub", BaseURL: "https://github.com", TokenEnv: "GITHUB_TOKEN",
+		APIURL:           "http://127.0.0.1:1", // no calls to the real API: the pull requests are made up
 		WebhookSecretEnv: "GITHUB_WEBHOOK_SECRET", CreatedBy: "asha@example.com"})
 	api, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/payments-api", DefaultBranch: "main", CreatedBy: "asha@example.com"})
 	web, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/storefront", DefaultBranch: "develop", CreatedBy: "asha@example.com"})
@@ -83,6 +86,11 @@ func TestDevServe(t *testing.T) {
 		defer kindMu.Unlock()
 		if strings.HasSuffix(j.ID, "-publish") {
 			return executortest.Script{Lines: [][]byte{[]byte(`{"url":"https://github.com/acme/payments-api/pull/128","number":128,"draft":false}`)}}
+		}
+		if tk, err := st.GetTask(ctx, j.ID); err == nil && tk.Kind == store.KindScan {
+			return scripts["scan"]
+		} else if err == nil && tk.FindingID != "" {
+			return scripts["plan"]
 		}
 		return scripts[kinds[j.ID]]
 	}}
@@ -124,6 +132,7 @@ func TestDevServe(t *testing.T) {
 		Prompt: "Resolve Issue #57: Coupon applied twice on reload\n\nSteps: apply SAVE10, reload the cart.", CreatedBy: "github:ravi-k",
 		Source: store.SourceIssue, IssueNumber: 57, IssueURL: "https://github.com/acme/storefront/issues/57"})
 
+	devFindings(ctx, st, api, web)
 	nightly := time.Now().Add(20 * time.Hour)
 	_, _ = st.CreateSchedule(ctx, store.Schedule{Name: "Nightly security review", RepoID: api.ID, Cron: "0 2 * * *", Persona: "sentinel", Enabled: true, NextRunAt: &nightly, CreatedBy: "asha@example.com"})
 	weekly := time.Now().Add(100 * time.Hour)
@@ -154,6 +163,58 @@ func tool(id, name string, input any) map[string]any {
 func toolOut(id, name, out string, isErr bool, ms int) map[string]any {
 	return map[string]any{"tool": map[string]any{"id": id, "name": name, "output": out, "is_error": isErr, "duration_ms": ms}}
 }
+
+// devFindings fills the Findings page: one of each status.
+func devFindings(ctx context.Context, st *store.Memory, api, web store.Repo) {
+	add := func(r store.Repo, ago time.Duration, persona string, f protocol.Finding) string {
+		st.SetClock(func() time.Time { return time.Now().Add(-ago) })
+		defer st.SetClock(time.Now)
+		f.Fingerprint, f.Confidence = "v1-"+f.Title, protocol.ConfidenceHigh
+		if f.EndLine == 0 {
+			f.EndLine = f.StartLine
+		}
+		_, _ = st.SaveFindings(ctx, store.Scan{RepoID: r.ID, Persona: persona, BaseBranch: r.DefaultBranch, BaseSHA: "1a2b3c4d5e"}, []protocol.Finding{f})
+		l, _, _ := st.ListFindings(ctx, store.FindingFilter{})
+		for _, x := range l {
+			if x.Fingerprint == f.Fingerprint {
+				return x.ID
+			}
+		}
+		return ""
+	}
+	add(api, 26*time.Hour, "sentinel", devFinding)
+	add(api, 26*time.Hour, "sentinel", protocol.Finding{Title: "Adyen webhooks are accepted without a signature check", Category: "security", Severity: "critical",
+		Path: "internal/webhooks/adyen.go", StartLine: 31, EndLine: 36, Evidence: "func (h *Adyen) ServeHTTP(w http.ResponseWriter, r *http.Request) {\n\tvar n Notification\n\t_ = json.NewDecoder(r.Body).Decode(&n)",
+		Description: "Anyone who knows the address can mark a payment as captured.", SuggestedFix: "Verify the HMAC signature before decoding.", HowToCheck: "Post an unsigned notification: it must get a 401."})
+	add(web, 3*time.Hour, "bolt", protocol.Finding{Title: "The cart recalculates every total on each key press", Category: "performance", Severity: "medium", Path: "src/cart/Cart.tsx", StartLine: 42,
+		Evidence: "const total = items.reduce(...)", Description: "d", SuggestedFix: "s", HowToCheck: "h"})
+	task := func(r store.Repo) store.Task {
+		return store.Task{RepoID: r.ID, HostID: r.HostID, RepoPath: r.Path, BaseBranch: r.DefaultBranch, Prompt: "Fix: a finding", CreatedBy: "ravi@example.com"}
+	}
+	for i, state := range []string{"", store.PRMerged} {
+		id := add(web, time.Duration(50+i)*time.Hour, "palette", protocol.Finding{Title: []string{"Icon buttons have no accessible name", "Error messages have too little contrast"}[i],
+			Category: "ux", Severity: "low", Path: "src/ui/IconButton.tsx", StartLine: 12 + i, Evidence: "<button>", Description: "d", SuggestedFix: "s", HowToCheck: "h"})
+		tk, _ := st.StartFinding(ctx, id, task(web))
+		_ = st.FinishTask(ctx, tk.ID, store.Finish{Status: store.TaskDone, CommitSHA: "c", Bundle: []byte("b")})
+		_, _ = st.StartPublish(ctx, tk.ID, "ravi@example.com", false)
+		url := fmt.Sprintf("https://github.com/acme/storefront/pull/%d", 90+i)
+		_ = st.FinishPublish(ctx, tk.ID, store.PublishOutcome{URL: url, Number: 90 + i})
+		_ = st.SyncFindings(ctx)
+		if state != "" {
+			_, _ = st.ClosePullRequest(ctx, id, url, state, time.Now())
+		}
+	}
+	id := add(api, 26*time.Hour, "sentinel", protocol.Finding{Title: "A test key is committed in the fixtures", Category: "security", Severity: "high", Path: "testdata/key.pem", StartLine: 1,
+		Evidence: "[REDACTED]", Description: "d", SuggestedFix: "s", HowToCheck: "h"})
+	_, _ = st.DismissFinding(ctx, id, "asha@example.com", "A throwaway key that only the tests use.")
+}
+
+var devFinding = protocol.Finding{Title: "SQL injection in the payment search", Category: "security", Severity: "high",
+	Path: "internal/store/payments.go", StartLine: 88, EndLine: 90,
+	Evidence:     "\tq := \"SELECT id, amount FROM payments WHERE reference LIKE '%\" + ref + \"%'\"\n\trows, err := s.db.QueryContext(ctx, q)\n\tif err != nil {",
+	Description:  "`ref` comes from the `reference` query parameter of `GET /v1/payments` and is put into the SQL text as it is. A caller can read other merchants' payments with a crafted value.",
+	SuggestedFix: "Pass the value as a parameter:\n\n- change the condition to `reference LIKE $1`\n- give `\"%\" + ref + \"%\"` as the argument",
+	HowToCheck:   "Search for `' OR 1=1 --`. It must return no payments instead of all of them."}
 
 const devDiff = `diff --git a/internal/http/health.go b/internal/http/health.go
 new file mode 100644
@@ -190,6 +251,16 @@ index 9f2c1aa..c41d0e2 100644
 `
 
 var scripts = map[string]executortest.Script{
+	"scan": {
+		Lines: [][]byte{
+			devEvent(1, "task_started", map[string]any{"model": "bedrock:qwen.qwen3-coder-next", "task": map[string]any{"task": "scan", "base_sha": "1a2b3c4d5e"}}),
+			devEvent(2, "tool_call", tool("s1", "grep", map[string]any{"pattern": "QueryContext", "path": "internal"})),
+			devEvent(3, "tool_result", toolOut("s1", "grep", "internal/store/payments.go:89:\trows, err := s.db.QueryContext(ctx, q)", false, 30)),
+			devEvent(4, "finding", map[string]any{"finding": func() protocol.Finding { f := devFinding; f.Fingerprint, f.Confidence = "v1-scan", "high"; return f }()}),
+			devEvent(5, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "done", "task": "scan", "model": "bedrock:qwen.qwen3-coder-next",
+				"summary": "Read the storage layer and the webhook handlers.", "steps": 4, "usage": map[string]any{"input_tokens": 18200, "output_tokens": 700, "model_calls": 4}, "limits": map[string]any{}}}),
+		},
+	},
 	"plan": {
 		Lines: [][]byte{
 			devEvent(1, "task_started", map[string]any{"model": "bedrock:qwen.qwen3-coder-next"}),

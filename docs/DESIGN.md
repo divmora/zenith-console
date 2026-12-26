@@ -78,7 +78,7 @@ A missing or expired key (after the grace period) turns paid features off; it ne
 | Plan approval, live view, publish | Kubernetes executor |
 | Docker executor, **one task at a time** | Parallel tasks, priorities, per-repository caps |
 | Model proxy | Per-team and per-repository token and cost budgets |
-| Built-in personas | Organisation-wide custom personas and task policies |
+| Built-in personas, findings list and manual scans | Organisation-wide custom personas and task policies |
 | OIDC sign-in | SSO domain and group rules, approver roles |
 | 30-day history | Long history and metrics, audit log, sandbox egress allowlist |
 

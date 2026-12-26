@@ -134,7 +134,7 @@ export default function ReposPage() {
                           variant="ghost"
                           size="icon-sm"
                           aria-label={"Remove " + r.path}
-                          onClick={() => confirm(`Stop allowing ${r.path}? Its past tasks are kept.`) && run(() => del("/api/v1/repos/" + r.id))}
+                          onClick={() => confirm(`Stop allowing ${r.path}? Its past tasks are kept; its schedules and findings are deleted.`) && run(() => del("/api/v1/repos/" + r.id))}
                         >
                           <Trash2 />
                         </Button>

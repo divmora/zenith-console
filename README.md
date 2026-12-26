@@ -86,6 +86,28 @@ The same through the API: `POST /api/v1/hosts`, `/repos` and `/tasks` (`approve_
 `GET /api/v1/tasks/{id}/events` (server-sent events), `GET /api/v1/tasks/{id}/diff`,
 `POST /api/v1/tasks/{id}/approve` or `/feedback`, and `POST /api/v1/tasks/{id}/publish`.
 
+### Findings
+
+The **Findings** page lists the problems that scans found, with filters for repository, severity, category and status.
+
+1. **Scan a repository** starts a task that only reads the code (`zenith scan`, zenith 0.5.0 or newer), optionally as one
+   persona or on one part of the repository. A problem the list already has isn't added again, and a scan that is
+   stopped keeps what it found until then.
+2. **Start work** creates a task from a finding, with plan review unless you turn it off. The finding is then in
+   progress and links to its task and pull request. If the task ends without a change, or the pull request is closed
+   without being merged, the finding is open again.
+3. A finding is **fixed** when its pull request is merged. The console asks the code host every 5 minutes, with the
+   host's token; no webhook is needed. If a later scan finds the problem again, it is open again.
+4. **Dismiss** needs a reason, and later scans don't bring a dismissed finding back. Any member can start, dismiss and
+   reopen; the finding shows who started or dismissed it and when.
+
+Findings are kept until their repository is removed, also after their tasks are deleted by the history retention.
+
+Through the API: `POST /api/v1/tasks` with `"kind": "scan"` starts a scan; `GET /api/v1/findings` takes `repo_id`,
+`severity`, `category` and `status` (these three take one value or several, separated by commas), `limit` and `offset`;
+`GET /api/v1/findings/{id}`; `POST /api/v1/findings/{id}/start` (`approve_plan`, default true, `note`, `model`),
+`/dismiss` (`reason`) and `/reopen`.
+
 ### Models, usage and budgets
 
 Admins add model profiles on the **Models** page: a name, zenith's provider and model ID, the variable holding the key

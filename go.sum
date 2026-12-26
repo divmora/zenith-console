@@ -39,8 +39,8 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/divmora/license-go v1.4.3 h1:6hMFLOQFcsiYwq2g8OnkjYrGBW1aqUxmE3eBFrkJsKc=
 github.com/divmora/license-go v1.4.3/go.mod h1:wHISCzQ18JTl6eMy77sIVM7+0UZJ/gSrXov0+SqIOio=
-github.com/divmora/zenith v0.4.2 h1:JVSTXLRubdY5tc7jmKhOPHNFbnrZmB0n7Au7Tuy6M9U=
-github.com/divmora/zenith v0.4.2/go.mod h1:3YLaJS3ayBy2ovGBye3uym5+nzKbh/trcdiKNxQVRcQ=
+github.com/divmora/zenith v0.4.3-0.20261225174629-78516377e034 h1:whJ9ZFZFwJ4AvVu0MmIiHZCXJmO1Er5jYreE3OwLWfw=
+github.com/divmora/zenith v0.4.3-0.20261225174629-78516377e034/go.mod h1:3YLaJS3ayBy2ovGBye3uym5+nzKbh/trcdiKNxQVRcQ=
 github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=
 github.com/fxamacker/cbor/v2 v2.10.0/go.mod h1:uSwlToFuT9BZAKRxxVm3qQC8DR4tlWl7D6pf20iRYH4=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=

@@ -32,6 +32,8 @@ Milestones from [docs/DESIGN.md](docs/DESIGN.md#7-milestones). Remove items once
   long history through the licence's retention.
 - [x] **Egress allowlist** (paid): sandboxes reach only the listed hosts, through a proxy next to each, with Docker and
   Kubernetes.
+- [x] **Findings**: manual scans (`zenith scan`), a findings list per repository, start work and dismiss, fixed when the
+  pull request is merged. Scheduled scans come next (paid, with schedules).
 - [ ] **Later**: a model proxy (pass-through per provider, Bedrock re-signed) so model keys never enter sandboxes.
 - [ ] **C6 Release**: docs site and the licence-portal product (done); Zoho items (when the first customer needs
   them); the 0.1.0 release and its image.

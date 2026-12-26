@@ -110,7 +110,8 @@ export default function TasksPage() {
 }
 
 export function taskTitle(t: Task): string {
-  if (t.task) return firstLine(t.task);
   const p = PERSONAS.find((p) => p.name === t.persona);
+  if (t.kind === "scan") return "Scan: " + (t.task ? firstLine(t.task) : p ? p.title.replace(/^.*: /, "") : t.persona || "problems of every kind");
+  if (t.task) return firstLine(t.task);
   return (p ? p.title : t.persona || "Task") + " (default task)";
 }
