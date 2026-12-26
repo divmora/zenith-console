@@ -46,6 +46,7 @@ func (r *Runner) Publish(t store.Task, o PublishOptions) {
 		if err := r.Store.FinishPublish(context.WithoutCancel(ctx), t.ID, res); err != nil {
 			r.Log.Error("record publish outcome", "task", t.ID, "error", err)
 		}
+		r.SyncFinding(ctx, t)
 		if res.Error == "" {
 			_ = r.Store.Audit(context.WithoutCancel(ctx), o.By, "task.published", t.ID, map[string]any{"url": res.URL, "draft": res.Draft})
 			r.NotifyIssue(t, "published")

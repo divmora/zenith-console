@@ -66,12 +66,17 @@ type Task struct {
 	HostID     string `json:"host_id,omitempty"`
 	RepoPath   string `json:"repo_path"` // kept when the repository is removed
 	BaseBranch string `json:"base_branch"`
-	Prompt     string `json:"task"`
-	Persona    string `json:"persona,omitempty"`
-	Model      string `json:"model,omitempty"`
+	// Kind is "" (change the code) or "scan" (look for problems).
+	Kind    string `json:"kind,omitempty"`
+	Prompt  string `json:"task"`
+	Persona string `json:"persona,omitempty"`
+	Model   string `json:"model,omitempty"`
 	// ApprovePlan: the agent proposes a plan first and waits for approval.
 	ApprovePlan bool `json:"approve_plan,omitempty"`
-	// Source is where the task came from: "" (the console) or "issue".
+	// FindingID is the finding the task was started from.
+	FindingID string `json:"finding_id,omitempty"`
+	// Source is where the task came from: "" (the console), "issue",
+	// "schedule" or "finding".
 	// Issue tasks report back on IssueNumber; ProjectID is GitLab's
 	// numeric project ID for its API.
 	Source string `json:"source,omitempty"`

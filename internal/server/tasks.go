@@ -264,23 +264,9 @@ func validBranch(b string) bool {
 // ---- tasks ----
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, _ *store.Session) {
-	limit, offset := 50, 0
-	q := r.URL.Query()
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > 200 {
-			badRequest(w, "limit must be 1 to 200")
-			return
-		}
-		limit = n
-	}
-	if v := q.Get("offset"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			badRequest(w, "offset must be 0 or more")
-			return
-		}
-		offset = n
+	limit, offset, ok := page(w, r.URL.Query())
+	if !ok {
+		return
 	}
 	list, err := s.Store.ListTasks(r.Context(), limit, offset)
 	if err != nil {
@@ -295,6 +281,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, _ *store.Sess
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	var in struct {
+		Kind        string `json:"kind"`
 		RepoID      string `json:"repo_id"`
 		BaseBranch  string `json:"base_branch"`
 		Task        string `json:"task"`
@@ -307,7 +294,13 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.
 	}
 	in.Task, in.BaseBranch, in.Model = strings.TrimSpace(in.Task), strings.TrimSpace(in.BaseBranch), strings.TrimSpace(in.Model)
 	switch {
-	case in.Task == "" && in.Persona == "":
+	case in.Kind != "" && in.Kind != store.KindScan:
+		badRequest(w, "kind must be scan, or left out")
+		return
+	case in.Kind == store.KindScan && in.ApprovePlan:
+		badRequest(w, "a scan changes nothing, so it has no plan to review: leave out approve_plan")
+		return
+	case in.Kind != store.KindScan && in.Task == "" && in.Persona == "":
 		badRequest(w, "describe the task, or pick a persona to run its default task")
 		return
 	case len(in.Task) > maxTaskChars:
@@ -316,28 +309,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.
 	case in.Persona != "" && !personaRE.MatchString(in.Persona):
 		badRequest(w, "persona must be a persona name such as sentinel")
 		return
-	case in.Model != "" && !models.ValidName(in.Model) && !modelRE.MatchString(in.Model):
-		badRequest(w, "model must be the name of a model profile")
-		return
 	case in.BaseBranch != "" && !validBranch(in.BaseBranch):
 		badRequest(w, "base_branch is not a valid branch name")
 		return
 	}
-	ctx := r.Context()
-	if in.Model != "" {
-		// A model profile's name; a raw provider:model spec only while no
-		// profile exists (ZENITH_CONSOLE_DEFAULT_MODEL setups).
-		profiles, err := s.Store.ListModelProfiles(ctx)
-		if err != nil {
-			s.serverError(w, err)
-			return
-		}
-		_, perr := s.Store.GetModelProfile(ctx, in.Model)
-		if len(profiles) > 0 && perr != nil || len(profiles) == 0 && !modelRE.MatchString(in.Model) {
-			badRequest(w, "no model "+strconv.Quote(in.Model)+": pick one from the Models page")
-			return
-		}
+	if !s.checkModel(w, r, in.Model) {
+		return
 	}
+	ctx := r.Context()
 	repo, err := s.Store.GetRepo(ctx, in.RepoID)
 	if errors.Is(err, store.ErrNotFound) {
 		badRequest(w, "no such repository: an admin has to allow it first")
@@ -351,16 +330,41 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.
 		in.BaseBranch = repo.DefaultBranch
 	}
 	t, err := s.Store.CreateTask(ctx, store.Task{RepoID: repo.ID, HostID: repo.HostID, RepoPath: repo.Path, BaseBranch: in.BaseBranch,
-		Prompt: in.Task, Persona: in.Persona, Model: in.Model, ApprovePlan: in.ApprovePlan, CreatedBy: sess.Email})
+		Kind: in.Kind, Prompt: in.Task, Persona: in.Persona, Model: in.Model, ApprovePlan: in.ApprovePlan, CreatedBy: sess.Email})
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	_ = s.Store.Audit(ctx, sess.Email, "task.create", t.ID, map[string]any{"repo": repo.Path, "base_branch": t.BaseBranch, "persona": t.Persona, "approve_plan": t.ApprovePlan})
+	_ = s.Store.Audit(ctx, sess.Email, "task.create", t.ID, map[string]any{"repo": repo.Path, "base_branch": t.BaseBranch, "persona": t.Persona, "approve_plan": t.ApprovePlan, "kind": t.Kind})
 	if s.Tasks != nil {
 		s.Tasks.Wake()
 	}
 	writeJSON(w, http.StatusCreated, t)
+}
+
+// checkModel checks the model a person picked: a model profile's name, or
+// a raw provider:model spec while no profile exists
+// (ZENITH_CONSOLE_DEFAULT_MODEL setups). "" is the default model.
+func (s *Server) checkModel(w http.ResponseWriter, r *http.Request, model string) bool {
+	if model == "" {
+		return true
+	}
+	if !models.ValidName(model) && !modelRE.MatchString(model) {
+		badRequest(w, "model must be the name of a model profile")
+		return false
+	}
+	ctx := r.Context()
+	profiles, err := s.Store.ListModelProfiles(ctx)
+	if err != nil {
+		s.serverError(w, err)
+		return false
+	}
+	_, perr := s.Store.GetModelProfile(ctx, model)
+	if len(profiles) > 0 && perr != nil || len(profiles) == 0 && !modelRE.MatchString(model) {
+		badRequest(w, "no model "+strconv.Quote(model)+": pick one from the Models page")
+		return false
+	}
+	return true
 }
 
 func (s *Server) getTask(w http.ResponseWriter, r *http.Request, _ *store.Session) {
@@ -416,6 +420,7 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, sess *store.
 	}
 	_ = s.Store.Audit(ctx, sess.Email, "task.cancel", t.ID, nil)
 	if s.Tasks != nil {
+		s.Tasks.SyncFinding(ctx, t)
 		s.Tasks.Hub.Notify(t.ID)
 	}
 	writeJSON(w, http.StatusOK, t)
@@ -588,6 +593,7 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request, sess *store.Sess
 	}
 	_ = s.Store.Audit(ctx, sess.Email, "task."+action, t.ID, map[string]any{"text": text})
 	if s.Tasks != nil {
+		s.Tasks.SyncFinding(ctx, t)
 		s.Tasks.Hub.Notify(t.ID)
 		s.Tasks.Wake()
 	}
@@ -639,6 +645,7 @@ func (s *Server) publishTask(w http.ResponseWriter, r *http.Request, sess *store
 		return
 	}
 	_ = s.Store.Audit(ctx, sess.Email, "task.publish", t.ID, map[string]any{"draft": in.Draft, "allow_secrets": in.AllowSecrets})
+	s.Tasks.SyncFinding(ctx, t)
 	s.Tasks.Publish(t, tasks.PublishOptions{Draft: in.Draft, Title: in.Title, AllowSecrets: in.AllowSecrets, By: sess.Email})
 	s.Tasks.Hub.Notify(t.ID)
 	writeJSON(w, http.StatusAccepted, t)

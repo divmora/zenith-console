@@ -21,6 +21,7 @@ type memTask struct {
 func (m *Memory) initTasks() {
 	if m.hosts == nil {
 		m.hosts, m.repos, m.tasks, m.events = map[string]Host{}, map[string]Repo{}, map[string]*memTask{}, map[string][]TaskEvent{}
+		m.findings = map[string]*memFinding{}
 	}
 }
 
@@ -129,9 +130,14 @@ func (m *Memory) DeleteRepo(_ context.Context, id string) error {
 			delete(m.sched, sid)
 		}
 	}
+	for fid, f := range m.findings {
+		if f.RepoID == id {
+			delete(m.findings, fid)
+		}
+	}
 	for _, t := range m.tasks {
 		if t.RepoID == id {
-			t.RepoID = ""
+			t.RepoID, t.FindingID = "", ""
 		}
 	}
 	return nil
@@ -141,9 +147,13 @@ func (m *Memory) CreateTask(_ context.Context, t Task) (Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.initTasks()
+	return m.insertTask(t), nil
+}
+
+func (m *Memory) insertTask(t Task) Task {
 	t.ID, t.CreatedAt, t.Status = uuid.NewString(), m.now().UTC(), TaskQueued
 	m.tasks[t.ID] = &memTask{Task: t}
-	return t, nil
+	return t
 }
 
 func (m *Memory) view(t *memTask) Task {

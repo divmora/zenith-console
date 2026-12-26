@@ -48,6 +48,9 @@ type Config struct {
 	StaleAfter     time.Duration
 	// ScheduleEvery is how often due schedules are checked.
 	ScheduleEvery time.Duration
+	// PullRequestEvery is how often a finding's open pull request is
+	// checked at the code host.
+	PullRequestEvery time.Duration
 }
 
 // Defaults for Config fields left zero.
@@ -141,6 +144,9 @@ func (r *Runner) init() {
 		if c.ScheduleEvery == 0 {
 			c.ScheduleEvery = 30 * time.Second
 		}
+		if c.PullRequestEvery == 0 {
+			c.PullRequestEvery = 5 * time.Minute
+		}
 		if c.StaleAfter == 0 {
 			c.StaleAfter = 2 * time.Minute
 		}
@@ -176,6 +182,11 @@ func (r *Runner) Run(ctx context.Context) {
 	r.ctx = ctx
 	r.ctxMu.Unlock()
 	r.maintain(ctx)
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		r.followPullRequests(ctx)
+	}()
 	poll := time.NewTicker(r.Cfg.Poll)
 	defer poll.Stop()
 	maintain := time.NewTicker(time.Minute)
@@ -230,6 +241,8 @@ func (r *Runner) maintain(ctx context.Context) {
 	} else if n > 0 {
 		r.Log.Warn("ended tasks whose console stopped", "count", n)
 	}
+	// Before old tasks are deleted: a finding keeps its pull request.
+	r.syncFindings(ctx)
 	if _, err := r.Store.DeleteDeliveriesBefore(ctx, r.Now().Add(-7*24*time.Hour)); err != nil {
 		r.Log.Warn("forget webhook deliveries", "error", err)
 	}
@@ -244,9 +257,11 @@ func (r *Runner) maintain(ctx context.Context) {
 
 // eventHead is the part of a zenith event the runner reads.
 type eventHead struct {
-	Seq    int                `json:"seq"`
-	Type   protocol.EventType `json:"type"`
-	Result json.RawMessage    `json:"result"`
+	Seq     int                `json:"seq"`
+	Type    protocol.EventType `json:"type"`
+	Result  json.RawMessage    `json:"result"`
+	Task    *protocol.TaskInfo `json:"task"`
+	Finding *protocol.Finding  `json:"finding"`
 }
 
 func (r *Runner) runTask(parent context.Context, t store.Task) {
@@ -255,6 +270,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		if err := r.Store.FinishTask(context.WithoutCancel(parent), t.ID, f); err != nil {
 			log.Error("record task outcome", "error", err)
 		}
+		r.SyncFinding(parent, t)
 		r.Hub.Notify(t.ID)
 		log.Info("task finished", "status", f.Status, "error", f.Error)
 		r.NotifyIssue(t, "finished")
@@ -360,7 +376,23 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		}
 	}
 
+	if t.Kind == store.KindScan {
+		known, err := r.knownFindings(ctx, t.RepoID)
+		if err == nil {
+			err = sb.WriteFile(ctx, knownFile, known)
+		}
+		if err != nil {
+			_ = sb.Close(context.WithoutCancel(parent))
+			prepareFailed(fmt.Errorf("known findings: %w", err))
+			return
+		}
+	}
+
 	var result json.RawMessage
+	// A scan's findings are read from the events, so those from before a
+	// cancel or a timeout are kept too.
+	var found []protocol.Finding
+	var scannedSHA string
 	env := r.passEnv()
 	for k, v := range model.Env {
 		env[k] = v
@@ -381,6 +413,12 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		if h.Type == protocol.EventTaskFinished && len(h.Result) > 0 {
 			result = h.Result
 		}
+		if h.Type == protocol.EventTaskStarted && h.Task != nil {
+			scannedSHA = h.Task.BaseSHA
+		}
+		if h.Type == protocol.EventFinding && h.Finding != nil {
+			found = append(found, *h.Finding)
+		}
 		r.Hub.Notify(t.ID)
 	})
 	code := exit
@@ -396,6 +434,9 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		f.Status, f.Error = store.TaskError, runErr.Error()
 	case result == nil:
 		f.Status, f.Error = store.TaskError, fmt.Sprintf("zenith exited with code %d and no result: %s", exit, lastLine(logs))
+		if t.Kind == store.KindScan && strings.Contains(logs, `unknown command "scan"`) {
+			f.Error = fmt.Sprintf("the zenith image %s is too old for scans: they need zenith 0.5.0 or newer", t.Image)
+		}
 	}
 	if result != nil {
 		var res protocol.Result
@@ -424,6 +465,11 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	}
 	if err := sb.Close(context.WithoutCancel(parent)); err != nil {
 		log.Warn("remove sandbox", "error", err)
+	}
+	if t.Kind == store.KindScan {
+		if err := r.saveFindings(context.WithoutCancel(parent), t, scannedSHA, found); err != nil {
+			f.Status, f.Error = store.TaskError, "could not save the findings: "+err.Error()
+		}
 	}
 	finish(f)
 }
@@ -630,8 +676,8 @@ func (r *Runner) passEnv() map[string]string {
 	return env
 }
 
-// zenithArgs are the arguments for this run of the task: a new run (with
-// a plan first when asked), or a resume after plan review.
+// zenithArgs are the arguments for this run of the task: a scan, a new run
+// (with a plan first when asked), or a resume after plan review.
 func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64) []string {
 	common := []string{"--events", "-", "--events-level", "full", "--result", resultPath,
 		"--timeout", max(r.Cfg.TaskTimeout-2*time.Minute, time.Minute).String()}
@@ -654,7 +700,12 @@ func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64
 	case store.ResumeFeedback:
 		return append([]string{"resume", "--checkpoint", checkpointPath, "--feedback", t.ResumeText}, common...)
 	}
-	args := append([]string{"run"}, common...)
+	command := "run"
+	if t.Kind == store.KindScan {
+		command = "scan"
+		common = append(common, "--known", knownPath)
+	}
+	args := append([]string{command}, common...)
 	if t.Prompt != "" {
 		args = append(args, "--task", t.Prompt)
 	}
