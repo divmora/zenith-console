@@ -139,6 +139,13 @@ sandboxes:
   # example GOPROXY. The proxy variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY)
   # also reach the clone and publishing. Model keys don't belong here: model profiles pass them.
   passEnv: []
+  # Keeps what a repository's setup script prepared, so that it doesn't run
+  # again for every task. Empty: it does. existingClaim names a
+  # PersistentVolumeClaim in the sandboxes' namespace, ReadWriteMany when
+  # sandboxes run on more than one node. It holds one archive per repository, of
+  # its dependencies and build caches; the chart doesn't create it.
+  cache:
+    existingClaim: ""
   # The only hosts sandboxes may reach, through a proxy the console starts next
   # to each sandbox (a small pod from the console's image). Empty: no limit by
   # host name. Needs a licence with the `egress` feature, networkPolicy.enabled

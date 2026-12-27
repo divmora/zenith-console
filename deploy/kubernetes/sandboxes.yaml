@@ -5,6 +5,9 @@
 #   ZENITH_CONSOLE_EXECUTOR=kubernetes
 #   ZENITH_CONSOLE_KUBE_NAMESPACE=zenith-sandboxes
 #   ZENITH_CONSOLE_KUBE_SERVICE_ACCOUNT=zenith-sandbox
+# To keep what setup scripts prepared, add a PersistentVolumeClaim to the
+# namespace (ReadWriteMany when sandboxes run on several nodes) and name it in
+#   ZENITH_CONSOLE_KUBE_CACHE_CLAIM
 # Change the RoleBinding's subject to where the console runs.
 apiVersion: v1
 kind: Namespace

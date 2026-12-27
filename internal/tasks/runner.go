@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -270,7 +272,9 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	// cancel or a timeout are kept too.
 	var found []protocol.Finding
 	fullLimit := false // a scan had all of its own token limit
+	var repoEnv environment
 	finish := func(f store.Finish) {
+		f.Error, f.Diff, f.Result = repoEnv.hidden.Text(f.Error), repoEnv.hidden.Text(f.Diff), repoEnv.hidden.JSON(f.Result)
 		if t.Kind == store.KindScan && t.Source == store.SourceSchedule {
 			// First, so whoever sees the task end can start the next scan.
 			if err := r.Store.FinishAreaScan(context.WithoutCancel(parent), t.ID, f.Status, len(found), covered(f.Status, len(found), fullLimit)); err != nil {
@@ -293,7 +297,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		} else if t.Kind == store.KindRevise {
 			r.revised(parent, t.ID)
 		}
-		if r.Observer != nil {
+		if r.Observer != nil && t.Kind != store.KindSetup {
 			var ran time.Duration
 			if t.StartedAt != nil {
 				ran = r.Now().Sub(*t.StartedAt)
@@ -336,25 +340,34 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		}
 		job.BaseBranch, job.Into = rev.branch, t.BaseBranch
 	}
-	// zenith numbers each invocation's events from 1; the console carries
-	// on after the events it already has.
-	seqBase, err := r.Store.LastEventSeq(parent, t.ID)
-	if err != nil {
-		fail("read events: %v", err)
-		return
-	}
-
-	// The model: the task's profile (or the default) with fallbacks; a
-	// resumed task keeps the model that made its plan.
-	model, err := r.model(parent, t, cp.Model)
-	if err != nil {
+	if repoEnv, err = r.environment(parent, t); err != nil {
 		fail("%v", err)
 		return
 	}
-	maxTokens, why := r.budget(parent, t)
-	if why != "" {
-		fail("%s", why)
-		return
+	job = repoEnv.job(job, t)
+
+	// The model: the task's profile (or the default) with fallbacks; a
+	// resumed task keeps the model that made its plan.
+	var model models.Resolved
+	var maxTokens int64
+	if t.Kind != store.KindSetup {
+		if model, err = r.model(parent, t, cp.Model); err != nil {
+			fail("%v", err)
+			return
+		}
+		var why string
+		if maxTokens, why = r.budget(parent, t); why != "" {
+			fail("%s", why)
+			return
+		}
+	}
+	for name := range repoEnv.agent {
+		// CheckEnvironment refuses the names it knows of; the agent's commands
+		// must not get a key under another.
+		if _, ok := model.Env[name]; ok {
+			fail("the repository's variable %s is also one that zenith needs for the model: rename it", name)
+			return
+		}
 	}
 	if t.MaxTokens > 0 && (maxTokens == 0 || t.MaxTokens <= maxTokens) {
 		maxTokens, fullLimit = t.MaxTokens, true
@@ -427,13 +440,39 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		}
 	}
 
+	err = r.prepareEnvironment(ctx, sb, t, repoEnv)
+	if err == nil && t.Kind == store.KindSetup {
+		err = r.checkImage(ctx, sb, t)
+	}
+	if err != nil || t.Kind == store.KindSetup {
+		_ = sb.Close(context.WithoutCancel(parent))
+		if err != nil {
+			prepareFailed(err)
+		} else {
+			finish(store.Finish{Status: store.TaskDone})
+		}
+		return
+	}
+
+	// zenith numbers each invocation's events from 1; the console carries
+	// on after the events it already has.
+	seqBase, err := r.Store.LastEventSeq(ctx, t.ID)
+	if err != nil {
+		_ = sb.Close(context.WithoutCancel(parent))
+		prepareFailed(fmt.Errorf("read events: %w", err))
+		return
+	}
 	var result json.RawMessage
 	var scannedSHA string
 	env := r.passEnv()
-	for k, v := range model.Env {
-		env[k] = v
+	maps.Copy(env, repoEnv.agent)
+	maps.Copy(env, model.Env)
+	args := append(r.zenithArgs(t, model, maxTokens, timeLeft(ctx)), rev.args...)
+	if len(repoEnv.agent) > 0 {
+		args = append(args, "--pass-env", strings.Join(slices.Sorted(maps.Keys(repoEnv.agent)), ","))
 	}
-	exit, logs, runErr := sb.Run(ctx, append(r.zenithArgs(t, model, maxTokens), rev.args...), env, func(line []byte) {
+	exit, logs, runErr := sb.Run(ctx, args, env, func(line []byte) {
+		line = repoEnv.hidden.JSON(line)
 		var h eventHead
 		if err := json.Unmarshal(line, &h); err != nil || h.Type == "" {
 			log.Debug("not a zenith event", "line", truncate(string(line), 200))
@@ -488,7 +527,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 			f.Branch, f.CommitSHA = res.Branch, res.CommitSHA
 			f.Usage = usage(res)
 			if res.CommitSHA != "" && res.BaseSHA != "" && f.Status != store.TaskCancelled {
-				r.collect(parent, log, sb, res, &f)
+				r.collect(parent, log, sb, res, repoEnv, &f)
 			}
 			if t.Kind == store.KindRevise && f.Status == store.TaskDone && f.CommitSHA != "" {
 				if len(f.Bundle) == 0 {
@@ -534,15 +573,43 @@ func withSeq(line []byte, seq int) []byte {
 	return b
 }
 
-// collect reads the diff and the bundle of the commit out of the sandbox.
-func (r *Runner) collect(parent context.Context, log *slog.Logger, sb executor.Sandbox, res protocol.Result, f *store.Finish) {
+// collect reads the diff and the bundle of the commit out of the sandbox. A
+// commit with the value of one of the repository's secrets is not kept.
+func (r *Runner) collect(parent context.Context, log *slog.Logger, sb executor.Sandbox, res protocol.Result, e environment, f *store.Finish) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Minute)
 	defer cancel()
-	diff, truncated, err := sb.Diff(ctx, res.BaseSHA, res.CommitSHA, r.Cfg.MaxDiffBytes)
+	limit := r.Cfg.MaxDiffBytes
+	if e.hidden.Any() {
+		limit = max(limit, r.Cfg.MaxBundleBytes) // to look at all of it
+	}
+	diff, truncated, err := sb.Diff(ctx, res.BaseSHA, res.CommitSHA, limit)
+	if e.hidden.Any() {
+		var messages string
+		why := ""
+		if err == nil {
+			messages, err = sb.Git(ctx, "log", "--format=%B", res.BaseSHA+".."+res.CommitSHA)
+		}
+		if name := e.secretInChange(diff, messages); name != "" {
+			why = "the commit contains the value of the repository's secret " + name
+		} else if err != nil || truncated {
+			why = "the commit could not be checked for the repository's secrets"
+		}
+		if why != "" {
+			f.Status, f.Error, f.Branch, f.CommitSHA = store.TaskError, why+", so it was not kept", "", ""
+		}
+	}
 	if err != nil {
 		log.Warn("read diff", "error", err)
 	} else {
+		// Hidden before it is cut: the cut could go through a secret.
+		diff = e.hidden.Text(diff)
+		if len(diff) > r.Cfg.MaxDiffBytes {
+			diff, truncated = strings.ToValidUTF8(diff[:r.Cfg.MaxDiffBytes], ""), true
+		}
 		f.Diff, f.DiffTruncated = diff, truncated
+	}
+	if f.CommitSHA == "" {
+		return
 	}
 	if res.Branch == "" {
 		return
@@ -726,11 +793,18 @@ func (r *Runner) passEnv() map[string]string {
 	return env
 }
 
+// timeLeft is how long zenith may work: until ctx ends, less the time to read
+// out its result.
+func timeLeft(ctx context.Context) time.Duration {
+	end, _ := ctx.Deadline()
+	return max(time.Until(end)-2*time.Minute, time.Minute).Round(time.Second)
+}
+
 // zenithArgs are the arguments for this run of the task: a scan, a revision, a new run
 // (with a plan first when asked), or a resume after plan review.
-func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64) []string {
+func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64, timeout time.Duration) []string {
 	common := []string{"--events", "-", "--events-level", "full", "--result", resultPath,
-		"--timeout", max(r.Cfg.TaskTimeout-2*time.Minute, time.Minute).String()}
+		"--timeout", timeout.String()}
 	if maxTokens > 0 {
 		common = append(common, "--max-tokens", strconv.FormatInt(maxTokens, 10))
 	}

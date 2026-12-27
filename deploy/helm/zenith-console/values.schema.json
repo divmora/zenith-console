@@ -332,6 +332,16 @@
             }
           }
         },
+        "cache": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingClaim": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$"
+            }
+          }
+        },
         "egressAllow": {
           "type": "array",
           "items": {

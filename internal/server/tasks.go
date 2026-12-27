@@ -261,6 +261,9 @@ func (s *Server) deleteRepo(w http.ResponseWriter, r *http.Request, sess *store.
 	case err != nil:
 		s.serverError(w, err)
 	default:
+		if s.Tasks != nil {
+			s.Tasks.DropCache(id)
+		}
 		_ = s.Store.Audit(r.Context(), sess.Email, "repo.delete", id, nil)
 		w.WriteHeader(http.StatusNoContent)
 	}

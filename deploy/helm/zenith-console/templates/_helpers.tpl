@@ -214,6 +214,7 @@ Fail early on values that would start a console that can't work.
   value: {{ .cloneDepth | int | quote }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_MAX_CONCURRENCY" "value" (int .maxConcurrency)) }}
 {{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_SANDBOX_PASS_ENV" "value" (join "," .passEnv)) }}
+{{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_KUBE_CACHE_CLAIM" "value" .cache.existingClaim) }}
 {{- with .egressAllow }}
 - name: ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW
   value: {{ join "," . | quote }}

@@ -88,8 +88,8 @@ func (p *Postgres) CreateRepo(ctx context.Context, r Repo) (Repo, error) {
 		return Repo{}, ErrNotFound
 	}
 	r.ID, r.CreatedAt = uuid.NewString(), p.ts()
-	_, err := p.pool.Exec(ctx, `INSERT INTO repos (id, host_id, path, default_branch, created_by, created_at, fix_ci, all_review_comments) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		r.ID, r.HostID, r.Path, r.DefaultBranch, r.CreatedBy, r.CreatedAt, r.FixCI, r.AllReviewComments)
+	_, err := p.pool.Exec(ctx, `INSERT INTO repos (id, host_id, path, default_branch, created_by, created_at, fix_ci, all_review_comments, environment) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		r.ID, r.HostID, r.Path, r.DefaultBranch, r.CreatedBy, r.CreatedAt, r.FixCI, r.AllReviewComments, r.Environment)
 	switch {
 	case isUnique(err):
 		return Repo{}, ErrInUse
@@ -101,11 +101,11 @@ func (p *Postgres) CreateRepo(ctx context.Context, r Repo) (Repo, error) {
 	return r, nil
 }
 
-const repoCols = `id::text, host_id::text, path, default_branch, created_by, created_at, fix_ci, all_review_comments`
+const repoCols = `id::text, host_id::text, path, default_branch, created_by, created_at, fix_ci, all_review_comments, environment`
 
 func scanRepo(row pgx.Row) (Repo, error) {
 	var r Repo
-	err := row.Scan(&r.ID, &r.HostID, &r.Path, &r.DefaultBranch, &r.CreatedBy, &r.CreatedAt, &r.FixCI, &r.AllReviewComments)
+	err := row.Scan(&r.ID, &r.HostID, &r.Path, &r.DefaultBranch, &r.CreatedBy, &r.CreatedAt, &r.FixCI, &r.AllReviewComments, &r.Environment)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Repo{}, ErrNotFound
 	}
@@ -141,6 +141,13 @@ func (p *Postgres) UpdateRepo(ctx context.Context, id string, s RepoSettings) (R
 		return Repo{}, ErrNotFound
 	}
 	return scanRepo(p.pool.QueryRow(ctx, `UPDATE repos SET fix_ci = $2, all_review_comments = $3 WHERE id = $1 RETURNING `+repoCols, id, s.FixCI, s.AllReviewComments))
+}
+
+func (p *Postgres) SetRepoEnvironment(ctx context.Context, id string, e RepoEnvironment) (Repo, error) {
+	if uuid.Validate(id) != nil {
+		return Repo{}, ErrNotFound
+	}
+	return scanRepo(p.pool.QueryRow(ctx, `UPDATE repos SET environment = $2 WHERE id = $1 RETURNING `+repoCols, id, e))
 }
 
 func (p *Postgres) DeleteRepo(ctx context.Context, id string) error {
@@ -251,7 +258,8 @@ func (p *Postgres) ClaimTask(ctx context.Context, runner, image string, limit in
 		}
 	}
 	now := p.ts()
-	t, err := scanTask(tx.QueryRow(ctx, `UPDATE tasks SET status = 'running', runner = $1, image = $2, started_at = $3, heartbeat_at = $3
+	t, err := scanTask(tx.QueryRow(ctx, `UPDATE tasks SET status = 'running', runner = $1, started_at = $3, heartbeat_at = $3,
+			image = COALESCE((SELECT NULLIF(r.environment->>'image', '') FROM repos r WHERE r.id = tasks.repo_id), $2)
 		WHERE id = (SELECT q.id FROM tasks q WHERE q.status = 'queued' AND (q.start_after IS NULL OR q.start_after <= $3) AND NOT EXISTS (SELECT 1 FROM tasks o
 				WHERE o.pull_request_id = q.pull_request_id AND o.id <> q.id AND (o.status = 'running' OR o.publish_state = 'running'))
 			ORDER BY q.created_at, q.id LIMIT 1 FOR UPDATE SKIP LOCKED)
@@ -571,7 +579,7 @@ func (p *Postgres) TokensUsed(ctx context.Context, since time.Time, repoPath str
 
 func (p *Postgres) UsageByRepo(ctx context.Context, since time.Time) ([]RepoUsage, error) {
 	rows, err := p.pool.Query(ctx, `SELECT repo_path, count(*), COALESCE(sum(input_tokens), 0)::bigint, COALESCE(sum(output_tokens), 0)::bigint,
-		COALESCE(sum(cost_usd), 0) FROM tasks WHERE finished_at >= $1 GROUP BY repo_path
+		COALESCE(sum(cost_usd), 0) FROM tasks WHERE finished_at >= $1 AND kind <> 'setup' GROUP BY repo_path
 		ORDER BY sum(cost_usd) DESC, sum(input_tokens + output_tokens) DESC`, since.UTC())
 	if err != nil {
 		return nil, err
@@ -597,7 +605,7 @@ func (p *Postgres) DailyStats(ctx context.Context, since time.Time) ([]DayStat, 
 		count(*) FILTER (WHERE publish_state = 'done' AND kind <> 'revise'),
 		COALESCE(sum(input_tokens), 0)::bigint, COALESCE(sum(output_tokens), 0)::bigint, COALESCE(sum(cost_usd), 0),
 		COALESCE(avg(EXTRACT(EPOCH FROM finished_at - started_at)) FILTER (WHERE started_at IS NOT NULL), 0)
-		FROM tasks WHERE finished_at >= $1 GROUP BY day ORDER BY day`, since.UTC())
+		FROM tasks WHERE finished_at >= $1 AND kind <> 'setup' GROUP BY day ORDER BY day`, since.UTC())
 	if err != nil {
 		return nil, err
 	}

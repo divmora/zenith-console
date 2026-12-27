@@ -60,6 +60,7 @@ must_fail "/secret/secret" "${min[@]}" --set secret.secret=short
 must_fail "/sandboxes/passEnv" "${min[@]}" --set "sandboxes.passEnv={ZENITH_CONSOLE_SECRET}"
 must_fail "sandboxes.egressAllow needs" "${min[@]}" --set "sandboxes.egressAllow={github.com}" --set sandboxes.networkPolicy.enabled=false
 must_fail "/sandboxes/egressAllow" "${min[@]}" --set "sandboxes.egressAllow={https://github.com}"
+must_fail "/sandboxes/cache/existingClaim" "${min[@]}" --set "sandboxes.cache.existingClaim=Not A Name"
 must_fail "/sandboxes/tolerations" "${min[@]}" --set "sandboxes.tolerations[0].kye=dedicated"
 must_fail "/sandboxes/networkPolicy/blockedCidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedCidrs={fc00::/7}"
 must_fail "/sandboxes/networkPolicy/blockedIpv6Cidrs" "${min[@]}" --set "sandboxes.networkPolicy.blockedIpv6Cidrs={10.0.0.0/8}"
@@ -71,6 +72,9 @@ has min 'policyTypes: ["Ingress"]'
 hasnt min 'kind: Namespace'
 hasnt min 'ZENITH_CONSOLE_ZENITH_IMAGE'
 hasnt min 'ZENITH_CONSOLE_KUBE_TOLERATIONS'
+hasnt min 'ZENITH_CONSOLE_KUBE_CACHE_CLAIM'
+render --set sandboxes.cache.existingClaim=setup-cache --show-only templates/deployment.yaml > "$OUT/cache.yaml"
+has cache 'value: "setup-cache"'
 # Tolerations reach the console as JSON, numbers included.
 render --set-json 'sandboxes.tolerations=[{"key":"dedicated","operator":"Exists","effect":"NoExecute","tolerationSeconds":3000000}]' \
   --show-only templates/deployment.yaml > "$OUT/tolerations.yaml"

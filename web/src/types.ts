@@ -39,6 +39,25 @@ export interface Repo {
   all_review_comments: boolean;
 }
 
+export interface SandboxImages {
+  default: string;
+  images: string[];
+}
+
+export interface RepoVariable {
+  name: string;
+  value?: string;
+  secret_env?: string;
+  agent?: boolean;
+  secret_set?: boolean;
+}
+
+export interface RepoEnvironment {
+  image: string;
+  setup_script: string;
+  variables: RepoVariable[];
+}
+
 export type TaskStatus =
   | "queued"
   | "running"
@@ -56,7 +75,7 @@ export interface Task {
   host_id?: string;
   repo_path: string;
   base_branch: string;
-  kind?: "scan" | "revise";
+  kind?: "scan" | "revise" | "setup";
   pull_request_id?: string;
   finding_id?: string;
   task: string;
@@ -158,6 +177,16 @@ export interface Result {
   finished_at?: string;
 }
 
+// Setup is the console's own event about a repository's setup script.
+export interface Setup {
+  state: "running" | "done" | "failed" | "cached";
+  exit_code?: number;
+  output?: string;
+  truncated?: boolean;
+  duration_ms?: number;
+  reverted?: string[];
+}
+
 export interface ZenithEvent {
   v: number;
   seq: number;
@@ -172,6 +201,7 @@ export interface ZenithEvent {
   commit?: { sha: string; branch?: string; message?: string; files?: string[] };
   check?: Check;
   finding?: ReportedFinding;
+  setup?: Setup;
   result?: Result;
 }
 

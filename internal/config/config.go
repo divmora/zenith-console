@@ -61,6 +61,9 @@ type Kube struct {
 	EphemeralStorage string
 	NodeSelector     map[string]string
 	Tolerations      []corev1.Toleration
+	// CacheClaim is the PersistentVolumeClaim that keeps prepared
+	// environments ("" = none are kept).
+	CacheClaim string
 }
 
 // Sandbox configures the Docker executor that runs zenith for each task.
@@ -104,6 +107,9 @@ type Sandbox struct {
 // proxyVars are the variables that tell git and zenith which proxy to use.
 // Tools disagree on the case, so both count.
 var proxyVars = []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"}
+
+// ProxyVar reports whether n says which proxy to use.
+func ProxyVar(n string) bool { return slices.Contains(proxyVars, n) }
 
 // ProxyEnv returns the proxy variables listed in PassEnv that are set.
 // The clone and publishing need them too; the rest of PassEnv may hold
@@ -190,6 +196,7 @@ func Load(getenv func(string) string) (*Config, error) {
 				Namespace:        firstNonEmpty(get("KUBE_NAMESPACE"), inClusterNamespace(), "default"),
 				ServiceAccount:   get("KUBE_SERVICE_ACCOUNT"),
 				EphemeralStorage: firstNonEmpty(get("KUBE_EPHEMERAL_STORAGE"), "10Gi"),
+				CacheClaim:       get("KUBE_CACHE_CLAIM"),
 			},
 		},
 		OIDC: OIDC{

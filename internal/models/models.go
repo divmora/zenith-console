@@ -68,6 +68,15 @@ var awsCredentials = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS
 // provider's own key name: ZENITH_MODEL_KEY_KIMI, say.
 const ModelKeyPrefix = "ZENITH_MODEL_KEY_"
 
+// EnvReserved reports whether zenith or the model's provider may read variable
+// name in the sandbox. A repository can't set it: the agent's commands get the
+// repository's variables, and must never get a model key.
+func EnvReserved(name string) bool {
+	return name == "GOOGLE_API_KEY" || strings.HasPrefix(name, "AWS_") || slices.ContainsFunc(Providers, func(p Provider) bool {
+		return name != "" && (p.KeyEnv == name || p.BaseEnv == name)
+	})
+}
+
 var envNameRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
 
 // CheckKeyEnv allows only variables meant for model keys as a profile's

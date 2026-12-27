@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, Trash2, XCircle } from "lucide-react";
-import { del, get, patch, post } from "@/api";
+import { del, get, patch, post, put } from "@/api";
 import { useMe } from "@/App";
 import { Empty, ErrorNote, Field, PageHeader, Select } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { Host, Repo } from "@/types";
+import type { Host, Repo, SandboxImages } from "@/types";
 
 export default function ReposPage() {
   const me = useMe();
@@ -120,6 +120,7 @@ export default function ReposPage() {
                   <TableHead>Default branch</TableHead>
                   <TableHead>Host</TableHead>
                   <TableHead>Options</TableHead>
+                  <TableHead>Sandbox</TableHead>
                   {admin && <TableHead className="w-10" />}
                 </TableRow>
               </TableHeader>
@@ -147,6 +148,11 @@ export default function ReposPage() {
                         Act on every review comment
                       </RepoOption>
                     </TableCell>
+                    <TableCell className="text-xs">
+                      <Link to={`/repos/${r.id}/environment`} className="text-primary hover:underline" aria-label={"Environment of " + r.path}>
+                        Environment
+                      </Link>
+                    </TableCell>
                     {admin && (
                       <TableCell>
                         <Button
@@ -172,7 +178,77 @@ export default function ReposPage() {
           )}
         </CardContent>
       </Card>
+      <SandboxImagesCard admin={admin} />
     </>
+  );
+}
+
+// SandboxImagesCard is the list of images that a repository's environment can
+// use.
+function SandboxImagesCard({ admin }: { admin: boolean }) {
+  const [data, setData] = useState<SandboxImages | null>(null);
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    get<SandboxImages>("/api/v1/sandbox-images")
+      .then(setData)
+      .catch((e) => setError(e.message));
+  }, []);
+  async function save(images: string[]) {
+    setError("");
+    try {
+      setData(await put<SandboxImages>("/api/v1/sandbox-images", { images }));
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    }
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (await save([...data!.images, name.trim()])) setName("");
+  }
+  return (
+    <Card className="mt-6">
+      <CardHeader>
+        <CardTitle className="text-base">Sandbox images</CardTitle>
+        <CardDescription>
+          The images a repository can pick on its Environment page. Build them from zenith's image and add your tools. The
+          clone and the step that opens the pull request run in them too, with the code host's token, so add only images you trust.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <ErrorNote error={error} />
+        {data && (
+          <ul className="divide-y rounded-md border text-sm">
+            <li className="flex min-h-10 items-center gap-2 px-3 py-1">
+              <code className="min-w-0 flex-1 text-xs break-all">{data.default}</code>
+              <span className="text-xs text-muted-foreground">default</span>
+            </li>
+            {data.images.map((i) => (
+              <li key={i} className="flex min-h-10 items-center gap-2 px-3 py-1">
+                <code className="min-w-0 flex-1 text-xs break-all">{i}</code>
+                {admin && (
+                  <Button variant="ghost" size="icon-sm" aria-label={"Remove " + i} title={"Remove " + i} onClick={() => save(data.images.filter((x) => x !== i))}>
+                    <Trash2 />
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {admin && data && (
+          <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+            <div className="min-w-64 flex-1">
+              <Field label="Image" htmlFor="s-image">
+                <Input id="s-image" value={name} onChange={(e) => setName(e.target.value)} placeholder="registry.example.com/zenith-php:1.0" required className="font-mono" />
+              </Field>
+            </div>
+            <Button type="submit">Allow</Button>
+          </form>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

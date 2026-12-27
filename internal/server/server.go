@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/license", s.Auth.Require(auth.RoleAdmin, s.putLicense))
 	mux.HandleFunc("GET /api/v1/audit", s.Auth.Require(auth.RoleAdmin, s.audit))
 	s.registerTasks(mux)
+	s.registerEnvironment(mux)
 	s.registerFindings(mux)
 	mux.HandleFunc("POST /webhooks/{id}", s.webhook)
 	s.registerModels(mux)

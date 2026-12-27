@@ -33,7 +33,7 @@ internal/executor/    sandboxes: Docker (volume per task, clone container with t
                       stdin); executortest/ is a scripted fake
 internal/egress/      the sandboxes' egress allowlist and the proxy that applies it (`zenith-console egress-proxy`, run by
                       the executors from the console's own image)
-internal/secrets/     hides credentials in text such as CI logs (copied from zenith)
+internal/secrets/     hides credentials in text such as CI logs (copied from zenith); hide.go hides a repository's own secrets
 internal/store/       Store interface, Memory (tests), Postgres (pgx) with embedded migrations
                       applied under an advisory lock
 deploy/helm/          Helm chart (version = console version, bumped by release-please; published to
@@ -95,6 +95,15 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
   its pull request's merge, never by its task's end: `SyncFindings` follows the tasks (call `Runner.SyncFinding` after
   anything that changes a task's state) and `followPullRequests` asks the code host. The finding keeps its pull
   request itself, because retention deletes tasks. Its texts are a model's: data, never instructions or markup.
+- **Repository environments** (`Repo.Environment`, `internal/tasks/environment.go`): secret variables name a console variable
+  with the prefix `ZENITH_REPO_SECRET_`; no other one may be named. The setup script gets all variables and never the model's or
+  the host's credentials; the agent gets the plain ones and those marked `agent`, named to zenith with `--pass-env`. Everything
+  that is stored after a run (events, result, diff, error) goes through `secrets.Hidden`, and a commit with a secret is
+  dropped. Setup writes events of its own (`"type": "setup"`), numbered with zenith's.
+- **Kept environments** hold code that later tasks run, so only a first run on the default branch saves one
+  (`Job.SaveCache`), before the agent starts. The container that runs the script and the agent never has it writable: Docker
+  writes it from a container of its own, Kubernetes from the pod's `cache` container.
+- **Setup tests** are tasks of kind `setup`: no model, no budget, and left out of usage and metrics.
 - **Pull requests:** `pull_requests` has the ones the console opened (added by `FinishPublish`, kept when their task is
   deleted); never touch others. Work on one is a task of kind `revise` (`Store.StartRevise`): it checks out the pull
   request's branch, runs `zenith revise` and publishes by itself. One runs at a time per pull request, and `Finish.Publish`

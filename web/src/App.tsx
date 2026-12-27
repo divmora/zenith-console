@@ -22,6 +22,7 @@ import TasksPage from "@/pages/Tasks";
 import NewTaskPage from "@/pages/NewTask";
 import TaskPage from "@/pages/Task";
 import FindingsPage from "@/pages/Findings";
+import EnvironmentPage from "@/pages/Environment";
 import FindingPage from "@/pages/Finding";
 import ReposPage from "@/pages/Repos";
 import LicensePage from "@/pages/License";
@@ -67,6 +68,7 @@ export default function App() {
               <Route path="/findings" element={<FindingsPage />} />
               <Route path="/findings/:id" element={<FindingPage />} />
               <Route path="/repos" element={<ReposPage />} />
+              <Route path="/repos/:id/environment" element={<EnvironmentPage />} />
               <Route path="/models" element={<ModelsPage />} />
               <Route path="/usage" element={<UsagePage />} />
               <Route path="/schedules" element={<SchedulesPage />} />

@@ -61,6 +61,9 @@ type Kubernetes struct {
 	// namespace's NetworkPolicy (sandbox pods may only connect to the egress
 	// proxies' pods); Prepare refuses to go on when it isn't in force.
 	Egress *Egress
+	// CacheClaim is a PersistentVolumeClaim in the namespace that keeps prepared
+	// environments, a folder per cache ("" = every task runs its setup script).
+	CacheClaim string
 	// exec runs a command in a pod; replaced in tests.
 	exec func(ctx context.Context, pod string, cmd []string, stdin io.Reader, stdout, stderr io.Writer) error
 }
@@ -181,6 +184,25 @@ func (k *Kubernetes) PodSpec(job Job) (*corev1.Pod, error) {
 				},
 			}},
 		},
+	}
+	if k.CacheClaim != "" && job.Cache != "" {
+		pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: "cache",
+			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: k.CacheClaim}}})
+		// Read-only where the agent runs: later tasks trust what is in it. Only
+		// a container of its own, which the agent can't get into, writes.
+		sandbox := &pod.Spec.Containers[0]
+		if job.SaveCache {
+			w := *sandbox
+			w.Name = cacheContainer
+			w.VolumeMounts = []corev1.VolumeMount{{Name: "cache", MountPath: cacheDir, SubPath: job.Cache}}
+			w.Resources = corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")},
+				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("256Mi")},
+			}
+			pod.Spec.Containers = append(pod.Spec.Containers, w)
+			sandbox = &pod.Spec.Containers[0]
+		}
+		sandbox.VolumeMounts = append(sandbox.VolumeMounts, corev1.VolumeMount{Name: "cache", MountPath: cacheDir, SubPath: job.Cache, ReadOnly: true})
 	}
 	if k.MaxLifetime > 0 {
 		s := int64(k.MaxLifetime.Seconds())
@@ -402,11 +424,19 @@ func (k *Kubernetes) waitRunning(ctx context.Context, pod string) (*corev1.Pod, 
 
 // run executes cmd in the pod; a non-zero exit is an *ExitError.
 func (k *Kubernetes) run(ctx context.Context, pod string, cmd []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return k.runIn(ctx, pod, "sandbox", cmd, stdin, stdout, stderr)
+}
+
+// runIn is run in one of the pod's containers.
+func (k *Kubernetes) runIn(ctx context.Context, pod, container string, cmd []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if k.exec != nil {
+		if container != "sandbox" {
+			pod += "/" + container
+		}
 		return k.exec(ctx, pod, cmd, stdin, stdout, stderr)
 	}
 	req := k.Client.CoreV1().RESTClient().Post().Resource("pods").Namespace(k.Namespace).Name(pod).SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{Container: "sandbox", Command: cmd, Stdin: stdin != nil, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+		VersionedParams(&corev1.PodExecOptions{Container: container, Command: cmd, Stdin: stdin != nil, Stdout: true, Stderr: true}, scheme.ParameterCodec)
 	ws, err := remotecommand.NewWebSocketExecutor(k.Config, "GET", req.URL().String())
 	if err != nil {
 		return err
