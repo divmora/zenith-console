@@ -94,14 +94,15 @@ func (p *Postgres) ListFindings(ctx context.Context, q FindingFilter) ([]Finding
 		return []Finding{}, 0, nil
 	}
 	const where = ` WHERE ($1 = '' OR f.repo_id = NULLIF($1, '')::uuid) AND (cardinality($2::text[]) = 0 OR f.severity = ANY($2))
-		AND (cardinality($3::text[]) = 0 OR f.category = ANY($3)) AND (cardinality($4::text[]) = 0 OR f.status = ANY($4))`
-	args := []any{q.RepoID, list(q.Severities), list(q.Categories), list(q.Statuses)}
+		AND (cardinality($3::text[]) = 0 OR f.category = ANY($3)) AND (cardinality($4::text[]) = 0 OR f.status = ANY($4))
+		AND (cardinality($5::uuid[]) = 0 OR f.repo_id = ANY($5))`
+	args := []any{q.RepoID, list(q.Severities), list(q.Categories), list(q.Statuses), list(q.RepoIDs)}
 	var total int
 	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM findings f`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := p.pool.Query(ctx, `SELECT `+findingCols+` FROM findings f JOIN repos r ON r.id = f.repo_id`+where+`
-		ORDER BY array_position($5::text[], f.severity), f.first_seen_at DESC, f.id LIMIT NULLIF($6, 0) OFFSET $7`,
+		ORDER BY array_position($6::text[], f.severity), f.first_seen_at DESC, f.id LIMIT NULLIF($7, 0) OFFSET $8`,
 		append(args, severityNames(), q.Limit, max(q.Offset, 0))...)
 	if err != nil {
 		return nil, 0, err

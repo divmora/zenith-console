@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,19 +38,19 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/hosts", s.Auth.Require(auth.RoleMember, s.listHosts))
 	mux.HandleFunc("POST /api/v1/hosts", s.Auth.Require(auth.RoleAdmin, s.createHost))
 	mux.HandleFunc("DELETE /api/v1/hosts/{id}", s.Auth.Require(auth.RoleAdmin, s.deleteHost))
-	mux.HandleFunc("GET /api/v1/repos", s.Auth.Require(auth.RoleMember, s.listRepos))
+	mux.HandleFunc("GET /api/v1/repos", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.listRepos))
 	mux.HandleFunc("POST /api/v1/repos", s.Auth.Require(auth.RoleAdmin, s.createRepo))
 	mux.HandleFunc("PATCH /api/v1/repos/{id}", s.Auth.Require(auth.RoleAdmin, s.updateRepo))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}", s.Auth.Require(auth.RoleAdmin, s.deleteRepo))
-	mux.HandleFunc("GET /api/v1/tasks", s.Auth.Require(auth.RoleMember, s.listTasks))
-	mux.HandleFunc("POST /api/v1/tasks", s.Auth.Require(auth.RoleMember, s.createTask))
-	mux.HandleFunc("GET /api/v1/tasks/{id}", s.Auth.Require(auth.RoleMember, s.getTask))
-	mux.HandleFunc("GET /api/v1/tasks/{id}/diff", s.Auth.Require(auth.RoleMember, s.taskDiff))
-	mux.HandleFunc("GET /api/v1/tasks/{id}/events", s.Auth.Require(auth.RoleMember, s.taskEvents))
-	mux.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.Auth.Require(auth.RoleMember, s.cancelTask))
-	mux.HandleFunc("POST /api/v1/tasks/{id}/approve", s.Auth.Require(auth.RoleMember, s.approveTask))
-	mux.HandleFunc("POST /api/v1/tasks/{id}/feedback", s.Auth.Require(auth.RoleMember, s.feedbackTask))
-	mux.HandleFunc("POST /api/v1/tasks/{id}/publish", s.Auth.Require(auth.RoleMember, s.publishTask))
+	mux.HandleFunc("GET /api/v1/tasks", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.listTasks))
+	mux.HandleFunc("POST /api/v1/tasks", s.Auth.RequireScope(store.ScopeCreate, auth.RoleMember, s.createTask))
+	mux.HandleFunc("GET /api/v1/tasks/{id}", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.getTask))
+	mux.HandleFunc("GET /api/v1/tasks/{id}/diff", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.taskDiff))
+	mux.HandleFunc("GET /api/v1/tasks/{id}/events", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.taskEvents))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/cancel", s.Auth.RequireScope(store.ScopeCreate, auth.RoleMember, s.cancelTask))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/approve", s.Auth.RequireScope(store.ScopeApprove, auth.RoleMember, s.approveTask))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/feedback", s.Auth.RequireScope(store.ScopeApprove, auth.RoleMember, s.feedbackTask))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/publish", s.Auth.RequireScope(store.ScopePublish, auth.RoleMember, s.publishTask))
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -182,12 +183,13 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request, sess *store.
 
 // ---- repositories ----
 
-func (s *Server) listRepos(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+func (s *Server) listRepos(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	repos, err := s.Store.ListRepos(r.Context())
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
+	repos = slices.DeleteFunc(repos, func(repo store.Repo) bool { return !sess.Token.Allows(repo.ID) })
 	writeJSON(w, http.StatusOK, repos)
 }
 
@@ -290,12 +292,12 @@ func validBranch(b string) bool {
 
 // ---- tasks ----
 
-func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	limit, offset, ok := page(w, r.URL.Query())
 	if !ok {
 		return
 	}
-	list, err := s.Store.ListTasks(r.Context(), limit, offset)
+	list, err := s.Store.ListTasks(r.Context(), limit, offset, sess.Token.Limit()...)
 	if err != nil {
 		s.serverError(w, err)
 		return
@@ -345,6 +347,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request, sess *store.
 	}
 	ctx := r.Context()
 	repo, err := s.Store.GetRepo(ctx, in.RepoID)
+	if err == nil && !sess.Token.Allows(repo.ID) {
+		badRequest(w, "the API token isn't for that repository")
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		badRequest(w, "no such repository: an admin has to allow it first")
 		return
@@ -394,20 +400,16 @@ func (s *Server) checkModel(w http.ResponseWriter, r *http.Request, model string
 	return true
 }
 
-func (s *Server) getTask(w http.ResponseWriter, r *http.Request, _ *store.Session) {
-	t, err := s.Store.GetTask(r.Context(), r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		notFound(w, "task")
-		return
+func (s *Server) getTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	if t, ok := s.taskOf(w, r, sess); ok {
+		writeJSON(w, http.StatusOK, t)
 	}
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, t)
 }
 
-func (s *Server) taskDiff(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+func (s *Server) taskDiff(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	if _, ok := s.taskOf(w, r, sess); !ok {
+		return
+	}
 	diff, err := s.Store.TaskDiff(r.Context(), r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		notFound(w, "diff")
@@ -423,13 +425,8 @@ func (s *Server) taskDiff(w http.ResponseWriter, r *http.Request, _ *store.Sessi
 
 func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	ctx := r.Context()
-	t, err := s.Store.GetTask(ctx, r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		notFound(w, "task")
-		return
-	}
-	if err != nil {
-		s.serverError(w, err)
+	t, ok := s.taskOf(w, r, sess)
+	if !ok {
 		return
 	}
 	if t.CreatedBy != sess.Email && !auth.AtLeast(sess.Role, auth.RoleAdmin) {
@@ -440,7 +437,7 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, sess *store.
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the task already finished (" + t.Status + ")"})
 		return
 	}
-	t, err = s.Store.RequestCancel(ctx, t.ID, sess.Email)
+	t, err := s.Store.RequestCancel(ctx, t.ID, sess.Email)
 	if err != nil {
 		s.serverError(w, err)
 		return
@@ -460,18 +457,13 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, sess *store.
 // stored event after ?after (or Last-Event-ID), then new ones as they
 // arrive. "task" messages carry the task when its status changes; "end"
 // closes the stream once the task finished and every event was sent.
-func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	ctx := r.Context()
-	id := r.PathValue("id")
-	t, err := s.Store.GetTask(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		notFound(w, "task")
+	t, ok := s.taskOf(w, r, sess)
+	if !ok {
 		return
 	}
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
+	id := t.ID
 	after := 0
 	for _, v := range []string{r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after")} {
 		if n, err := strconv.Atoi(v); err == nil && n > after {
@@ -515,6 +507,9 @@ func (s *Server) taskEvents(w http.ResponseWriter, r *http.Request, _ *store.Ses
 		var wake <-chan struct{}
 		if s.Tasks != nil {
 			wake = s.Tasks.Hub.Wait(id)
+		}
+		if !s.Auth.StillValid(r) {
+			return
 		}
 		events, err := s.Store.ListEvents(ctx, id, after, 500)
 		if err != nil {
@@ -561,13 +556,8 @@ func canDecide(sess *store.Session, t store.Task) bool {
 
 // taskFor loads the task in the path and checks that sess may decide on it.
 func (s *Server) taskFor(w http.ResponseWriter, r *http.Request, sess *store.Session) (store.Task, bool) {
-	t, err := s.Store.GetTask(r.Context(), r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		notFound(w, "task")
-		return t, false
-	}
-	if err != nil {
-		s.serverError(w, err)
+	t, ok := s.taskOf(w, r, sess)
+	if !ok {
 		return t, false
 	}
 	if !canDecide(sess, t) {
@@ -658,6 +648,10 @@ func (s *Server) publishTask(w http.ResponseWriter, r *http.Request, sess *store
 	_ = json.Unmarshal(t.Result, &res)
 	if len(res.SecretFindings) > 0 && !in.AllowSecrets {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the commit adds lines that look like credentials: check them, then publish with allow_secrets", "reason": "secrets"})
+		return
+	}
+	if in.AllowSecrets && sess.Token != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "API tokens can't publish lines that look like credentials: someone has to check them in the console"})
 		return
 	}
 	if in.AllowSecrets && !auth.AtLeast(sess.Role, auth.RoleApprover) {

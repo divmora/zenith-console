@@ -29,6 +29,9 @@ type Session struct {
 	// Role is worked out on every request from the sign-in rules; it is
 	// not stored.
 	Role string
+	// Token is set when the request came with an API token instead of a
+	// session cookie. It is not stored.
+	Token *APIToken
 }
 
 // AuditEntry is one audit log record.
@@ -53,6 +56,7 @@ type Store interface {
 	ScheduleStore
 	FindingStore
 	PullRequestStore
+	TokenStore
 
 	CreateSession(ctx context.Context, hash []byte, s Session) error
 	// GetSession returns an unexpired session.
@@ -64,7 +68,7 @@ type Store interface {
 	DeleteExpiredSessions(ctx context.Context) (int, error)
 
 	// Audit records an action. It is always recorded; viewing the log is a
-	// paid feature.
+	// paid feature. With WithAuditToken, the entry names the token.
 	Audit(ctx context.Context, actor, action, target string, details map[string]any) error
 	// ListAudit returns the newest entries first.
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)

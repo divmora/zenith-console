@@ -16,7 +16,7 @@ import (
 )
 
 func (s *Server) registerModels(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/models", s.Auth.Require(auth.RoleMember, s.listModels))
+	mux.HandleFunc("GET /api/v1/models", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.listModels))
 	mux.HandleFunc("PUT /api/v1/models/{name}", s.Auth.Require(auth.RoleAdmin, s.putModel))
 	mux.HandleFunc("DELETE /api/v1/models/{name}", s.Auth.Require(auth.RoleAdmin, s.deleteModel))
 	mux.HandleFunc("PUT /api/v1/models", s.Auth.Require(auth.RoleAdmin, s.putModelChoice))

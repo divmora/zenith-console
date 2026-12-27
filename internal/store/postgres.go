@@ -169,10 +169,7 @@ func (p *Postgres) DeleteExpiredSessions(ctx context.Context) (int, error) {
 }
 
 func (p *Postgres) Audit(ctx context.Context, actor, action, target string, details map[string]any) error {
-	if details == nil {
-		details = map[string]any{}
-	}
-	js, err := json.Marshal(details)
+	js, err := json.Marshal(auditDetails(ctx, details))
 	if err != nil {
 		return err
 	}

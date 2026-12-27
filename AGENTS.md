@@ -52,6 +52,12 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
   against the current sign-in rules and licence, so removing someone (or the sso_rules feature) ends
   their session at once.
 - **CSRF:** every non-GET API call needs the session's `X-CSRF-Token` and, when sent, a same-origin `Origin`.
+- **API tokens** (`internal/auth/token.go`, prefix `zct_`): only the SHA-256 is stored. A route takes them only when it is registered
+  with `RequireScope`; `Require` refuses them, so settings stay out of reach. Such a handler must respect the token's
+  repositories: `Server.taskOf` for tasks, `Session.Token.Allows` or `Limit` elsewhere. A personal token's owner goes through
+  `roleOf` on every request, with the groups of their last sign-in; a service token (`service:<name>`) is a member. The
+  repository list never shrinks when one is removed, or it would become "all". Pass the request's context to `Audit`:
+  that is how the entry gets the token's name.
 - **Roles:** admin > approver > member (`auth.AtLeast`). Without a licence only admin_emails and
   member_emails sign in.
 - **UI:** no inline scripts or styles; the CSP is `script-src 'self'; style-src 'self'`. Agent text is rendered by

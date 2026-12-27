@@ -65,6 +65,8 @@ features behind a Divmora licence key (license-go DIV1 tokens), split by feature
   and the sandbox can reach only that proxy: an internal Docker network per task, or a NetworkPolicy the console
   checks from inside the sandbox before using it.
 - **Sign-in.** OIDC only, as in code-review-console. Roles: admin, approver, member.
+- **API tokens.** For scripts and CI, stored as a hash. A personal token acts as its owner, whose role is worked out again
+  on every request; a service token is a member of its own. Scopes and repositories only narrow that.
 - **Redaction.** zenith redacts results and events by default; the console keeps that default and never stores
   unredacted output.
 
@@ -76,7 +78,7 @@ A missing or expired key (after the grace period) turns paid features off; it ne
 | Free | Paid (Enterprise) |
 |---|---|
 | One code host connection | Multiple code hosts and bot identities |
-| UI, API and issue-label/comment triggers | Scheduled and recurring persona runs (for example Sentinel nightly) and scans |
+| UI, API (with tokens) and issue-label/comment triggers | Scheduled and recurring persona runs (for example Sentinel nightly) and scans |
 | Plan approval, live view, publish | Kubernetes executor |
 | Docker executor, **one task at a time** | Parallel tasks, priorities, per-repository caps |
 | Model proxy | Per-team and per-repository token and cost budgets |

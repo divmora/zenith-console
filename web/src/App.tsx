@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { NavLink, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, BarChart3, CalendarClock, ChevronRight, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScanSearch, ScrollText, Sun, Warehouse, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, CalendarClock, ChevronRight, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScanSearch, ScrollText, Sun, Terminal, Warehouse, type LucideIcon } from "lucide-react";
 import { get, post, setCSRF } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +30,7 @@ import ModelsPage from "@/pages/Models";
 import UsagePage from "@/pages/Usage";
 import SchedulesPage from "@/pages/Schedules";
 import AuditPage from "@/pages/Audit";
+import TokensPage from "@/pages/Tokens";
 import MetricsPage from "@/pages/Metrics";
 
 const MeContext = createContext<Me | null>(null);
@@ -74,6 +75,7 @@ export default function App() {
               <Route path="/schedules" element={<SchedulesPage />} />
               <Route path="/audit" element={<AuditPage />} />
               <Route path="/stats" element={<MetricsPage />} />
+              <Route path="/tokens" element={<TokensPage />} />
               <Route path="/license" element={<LicensePage />} />
               <Route path="*" element={<p className="text-sm text-muted-foreground">There is no page here.</p>} />
             </Routes>
@@ -113,6 +115,7 @@ function useNav(): { label: string; items: NavItem[] }[] {
       label: "Settings",
       items: [
         { to: "/models", label: "Models", icon: Cpu, match: prefix("/models") },
+        { to: "/tokens", label: "API tokens", icon: Terminal, match: exact("/tokens") },
         { to: "/license", label: "Licence", icon: KeyRound, match: exact("/license") },
       ],
     },

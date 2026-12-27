@@ -87,7 +87,7 @@ func (m *Memory) ListFindings(_ context.Context, q FindingFilter) ([]Finding, in
 	in := func(want []string, got string) bool { return len(want) == 0 || slices.Contains(want, got) }
 	all := []Finding{}
 	for _, f := range m.findings {
-		if (q.RepoID == "" || f.RepoID == q.RepoID) && in(q.Severities, string(f.Severity)) && in(q.Categories, string(f.Category)) && in(q.Statuses, f.Status) {
+		if (q.RepoID == "" || f.RepoID == q.RepoID) && in(q.RepoIDs, f.RepoID) && in(q.Severities, string(f.Severity)) && in(q.Categories, string(f.Category)) && in(q.Statuses, f.Status) {
 			all = append(all, m.findingView(f))
 		}
 	}

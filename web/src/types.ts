@@ -432,6 +432,26 @@ export interface AreaScan {
   missing?: boolean;
 }
 
+export interface APIToken {
+  id: string;
+  name: string;
+  service: boolean;
+  email?: string; // the owner of a personal token
+  scopes: string[];
+  repo_ids: string[]; // empty = all
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+  last_used_at?: string;
+  mine: boolean;
+  expired: boolean;
+}
+
+// NewAPIToken is the answer to creating one; token is never sent again.
+export interface NewAPIToken extends APIToken {
+  token: string;
+}
+
 export interface AuditEntry {
   id: number;
   at: string;
