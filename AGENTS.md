@@ -90,7 +90,8 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
   cost, at the profiles' prices (`Resolved.Prices`, passed as `--price`). Never work the cost out from the totals:
   they don't say which model's calls were cached. Budgets (`budgets` feature) are checked before a task starts; what is left
   goes to zenith, divided between `--max-tokens` and `--max-review-tokens` (`review.args`), which zenith counts separately.
-  A usage read error lets the task run, as in code-review-console.
+  A usage read error lets the task run, as in code-review-console. zenith's count includes the runs before a plan
+  review, so whatever adds up runs (the metrics counters) takes the difference (`runUsage`).
 - **Review of the change** (`internal/tasks/review.go`): zenith's, on by default; the console only sets it up (settings row
   `review`). Pass review flags only when something differs from zenith's defaults, and never to `zenith scan` or a run that
   ends with a plan. Images before 0.5.0 refuse them, and then `runTask` runs zenith again without. The review

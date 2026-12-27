@@ -58,7 +58,7 @@ func NewMetrics(st store.Store, lic *license.Manager) *Metrics {
 	})
 	m.tasks = m.reg.Counter("zenith_console_task_runs_total", "Finished task runs by status (done, failed, budget_exceeded, awaiting_approval, usage_error, cancelled, error).")
 	m.duration = m.reg.Histogram("zenith_console_task_run_duration_seconds", "How long task runs took, by status.", taskBuckets)
-	m.tokens = m.reg.Counter("zenith_console_model_tokens_total", "Model tokens of finished tasks (zenith's count, whole task), by direction (input, output).")
+	m.tokens = m.reg.Counter("zenith_console_model_tokens_total", "Model tokens of finished tasks (zenith's count), by direction (input, output).")
 	m.cost = m.reg.Counter("zenith_console_model_cost_usd_total", "Model cost of finished tasks at the profiles' prices, in USD.")
 	m.publishes = m.reg.Counter("zenith_console_publishes_total", "Pull requests opened, by outcome (opened, failed).")
 	m.schedules = m.reg.Counter("zenith_console_schedule_runs_total", "Schedule runs by outcome (started, skipped).")

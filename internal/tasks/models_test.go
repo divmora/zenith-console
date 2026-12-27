@@ -6,12 +6,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/divmora/zenith/pkg/protocol"
 
 	"github.com/divmora/zenith-console/internal/ee/license/licensetest"
+	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/executor/executortest"
 	"github.com/divmora/zenith-console/internal/models"
 	"github.com/divmora/zenith-console/internal/store"
@@ -200,5 +202,74 @@ func TestDailyBudgets(t *testing.T) {
 	}
 	if Today(time.Date(2026, 12, 13, 23, 59, 0, 0, time.FixedZone("IST", 19800))) != time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC) {
 		t.Error("Today")
+	}
+}
+
+type usageSum struct {
+	mu   sync.Mutex
+	runs int
+	store.TaskUsage
+}
+
+func (s *usageSum) TaskFinished(_ string, _ time.Duration, u *store.TaskUsage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runs++
+	if u != nil {
+		s.InputTokens += u.InputTokens
+		s.OutputTokens += u.OutputTokens
+		s.CostUSD += u.CostUSD
+	}
+}
+func (*usageSum) Published(bool)   {}
+func (*usageSum) ScheduleRun(bool) {}
+
+// zenith counts the whole task on every run: the observer must not hear the
+// usage of earlier runs again after feedback on the plan or its approval.
+func TestObserverCountsEachRunOnce(t *testing.T) {
+	e := setup(t, nil, nil)
+	sum := &usageSum{}
+	e.r.Observer = sum
+	result := func(status string, in, out int, cost float64) executortest.Script {
+		return executortest.Script{Lines: [][]byte{ev(1, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": status, "task": "t",
+			"model": "m", "base_sha": "b", "usage": map[string]any{"input_tokens": in, "output_tokens": out, "model_calls": 1, "cost": cost, "currency": "USD"}}})},
+			Files: map[string][]byte{"checkpoint.json": []byte(`{"v":1,"base_sha":"b","model":"m"}`)}}
+	}
+	runs := []executortest.Script{result("awaiting_approval", 1000, 100, 0.5), result("awaiting_approval", 1200, 110, 0.625), result("done", 1500, 120, 0.75)}
+	n := 0
+	e.fake.Script = func(executor.Job) executortest.Script { n++; return runs[n-1] }
+	tk := e.task(t, func(tk *store.Task) { tk.ApprovePlan = true })
+	e.start(t)
+	// The observer hears after the store.
+	heard := func(runs int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			sum.mu.Lock()
+			got := sum.runs
+			sum.mu.Unlock()
+			if got >= runs {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the observer heard of %d runs, want %d", got, runs)
+			}
+		}
+	}
+	heard(1)
+	for i, action := range []string{store.ResumeFeedback, store.ResumeApprove} {
+		if _, err := e.st.RequestResume(context.Background(), tk.ID, action, "x", "lead"); err != nil {
+			t.Fatal(err)
+		}
+		e.r.Wake()
+		heard(i + 2)
+	}
+	got, err := e.st.GetTask(context.Background(), tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum.mu.Lock()
+	defer sum.mu.Unlock()
+	if got.Status != store.TaskDone || got.InputTokens != 1500 || sum.InputTokens != 1500 || sum.OutputTokens != 120 || sum.CostUSD != 0.75 {
+		t.Errorf("task is %s with %d input tokens; the observer counted %+v", got.Status, got.InputTokens, sum.TaskUsage)
 	}
 }
