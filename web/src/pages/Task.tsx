@@ -11,6 +11,7 @@ import {
   GitPullRequest,
   Loader2,
   Minimize2,
+  ScanSearch,
   ShieldAlert,
   Terminal,
   XCircle,
@@ -133,6 +134,11 @@ export default function TaskPage() {
                 </>
               ) : null}
             </span>
+            {task.finding_id && (
+              <Link to={"/findings/" + task.finding_id} className="text-primary hover:underline">
+                the finding
+              </Link>
+            )}
             <span title={when(task.created_at)}>
               {task.started_at ? "ran " + duration(task.started_at, task.finished_at) : running ? "waiting to start" : "never started"}
             </span>
@@ -166,7 +172,8 @@ export default function TaskPage() {
       {task.status === "done" && task.commit_sha && (
         <PublishCard task={task} canDecide={canDecide} privileged={me.role !== "member"} onStarted={(t) => (setTask(t), setStreamKey((k) => k + 1))} />
       )}
-      {task.result && task.status !== "awaiting_approval" && <ResultCard result={task.result} />}
+      {task.kind === "scan" && !running && <ScanCard task={task} events={events} />}
+      {task.result && task.status !== "awaiting_approval" && <ResultCard result={task.result} scan={task.kind === "scan"} />}
       {task.task && task.task.includes("\n") && (
         <details className="mb-6 rounded-lg border bg-card px-4 py-3 text-sm">
           <summary className="cursor-pointer font-medium">Full task</summary>
@@ -177,12 +184,31 @@ export default function TaskPage() {
         <TabButton active={tab === "activity"} onClick={() => setTab("activity")}>
           Activity
         </TabButton>
-        <TabButton active={tab === "changes"} onClick={() => setTab("changes")} disabled={!task.has_diff}>
-          Changes{task.result?.files ? ` (${task.result.files.length})` : ""}
-        </TabButton>
+        {task.kind !== "scan" && (
+          <TabButton active={tab === "changes"} onClick={() => setTab("changes")} disabled={!task.has_diff}>
+            Changes{task.result?.files ? ` (${task.result.files.length})` : ""}
+          </TabButton>
+        )}
       </div>
       {tab === "activity" ? <Timeline events={events} running={running} /> : <Changes task={task} />}
     </>
+  );
+}
+
+// ScanCard says how many problems a scan reported and leads to the list.
+// The events have them, also for a scan that was stopped.
+function ScanCard({ task, events }: { task: Task; events: ZenithEvent[] }) {
+  const n = events.filter((e) => e.type === "finding").length;
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-4 py-3 text-sm">
+      <ScanSearch className="size-4 text-muted-foreground" aria-hidden />
+      {n === 0 ? "The scan reported nothing new." : `The scan reported ${n} problem${n === 1 ? "" : "s"}.`}
+      {task.repo_id && (
+        <Link to={"/findings?repo_id=" + task.repo_id} className="text-primary hover:underline">
+          Findings of this repository
+        </Link>
+      )}
+    </div>
   );
 }
 
@@ -323,14 +349,14 @@ function TabButton({ active, children, ...props }: { active: boolean; children: 
   );
 }
 
-function ResultCard({ result }: { result: Result }) {
+function ResultCard({ result, scan }: { result: Result; scan: boolean }) {
   const finalChecks = (result.checks ?? []).filter((c) => c.stage !== "baseline");
   return (
     <Card className="mb-6">
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-base">
           Result
-          <Verified result={result} />
+          {!scan && <Verified result={result} />}
           {result.commit_sha && (
             <span className="inline-flex items-center gap-1 font-mono text-xs font-normal text-muted-foreground">
               <GitCommit className="size-3.5" /> {shortSHA(result.commit_sha)}
@@ -495,6 +521,15 @@ function EventItem({ event: e, result }: { event: ZenithEvent; result?: ZenithEv
           <CheckLine check={e.check} />
         </Row>
       ) : null;
+    case "finding":
+      return e.finding ? (
+        <Row icon={<ScanSearch className="size-4" />}>
+          <span className="font-medium">{e.finding.title}</span>{" "}
+          <span className="text-xs text-muted-foreground">
+            {e.finding.severity}, <code>{e.finding.path + ":" + e.finding.start_line}</code>
+          </span>
+        </Row>
+      ) : null;
     case "warning":
       return (
         <Row icon={<AlertTriangle className="size-4 text-warning" />}>
@@ -577,7 +612,8 @@ function toolSummary(name: string, input: unknown): string {
 
 function ToolCall({ event: e, result }: { event: ZenithEvent; result?: ZenithEvent }) {
   const t = e.tool!;
-  if (t.name === "finish") return null; // the summary shows in the result
+  if (t.name === "finish" || t.name === "finish_scan") return null; // the summary shows in the result
+  if (t.name === "report_finding" && !result?.tool?.is_error) return null; // the finding has its own row
   const summary = toolSummary(t.name, t.input);
   const out = result?.tool;
   return (

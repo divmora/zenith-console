@@ -141,3 +141,39 @@ func (c *Client) GitLabAccess(ctx context.Context, token string, h store.Host, p
 	}
 	return m.AccessLevel, err
 }
+
+// PullRequest is the state of a pull request (GitLab: merge request).
+type PullRequest struct {
+	State    string // store.PROpen, PRMerged or PRClosed
+	MergedAt time.Time
+}
+
+// PullRequest looks up pull request number of the repository.
+func (c *Client) PullRequest(ctx context.Context, token string, h store.Host, repoPath string, number int) (PullRequest, error) {
+	u := APIBase(h) + "/projects/" + url.PathEscape(repoPath) + "/merge_requests/" + strconv.Itoa(number)
+	if h.Platform != store.PlatformGitLab {
+		owner, name, ok := strings.Cut(repoPath, "/")
+		if !ok {
+			return PullRequest{}, errors.New("hosts: a GitHub repository is owner/name")
+		}
+		u = APIBase(h) + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/pulls/" + strconv.Itoa(number)
+	}
+	var p struct {
+		State    string     `json:"state"` // GitHub: open, closed; GitLab: opened, locked, closed, merged
+		MergedAt *time.Time `json:"merged_at"`
+	}
+	if err := c.do(ctx, "GET", u, token, nil, &p); err != nil {
+		return PullRequest{}, err
+	}
+	switch {
+	case p.MergedAt != nil:
+		return PullRequest{State: store.PRMerged, MergedAt: *p.MergedAt}, nil
+	case p.State == "merged":
+		return PullRequest{State: store.PRMerged}, nil
+	case p.State == "closed":
+		return PullRequest{State: store.PRClosed}, nil
+	case p.State == "":
+		return PullRequest{}, errors.New("hosts: the answer names no pull request state")
+	}
+	return PullRequest{State: store.PROpen}, nil
+}

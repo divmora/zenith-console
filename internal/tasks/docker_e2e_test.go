@@ -31,7 +31,7 @@ import (
 //     zenith image trusts its certificate;
 //   - the GitHub API is a fake on loopback that records the pull request;
 //   - the model is a scripted OpenAI-compatible fake: it proposes a plan,
-//     then (after approval) writes a file and finishes.
+//     then (after approval) writes a file, finishes and reviews the change.
 //
 // It checks the plan stops the task, approval resumes it from the stored
 // checkpoint in a new sandbox, and publishing pushes the commit to the
@@ -43,7 +43,7 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	}
 	base := os.Getenv("ZENITH_CONSOLE_TEST_IMAGE")
 	if base == "" {
-		base = "ghcr.io/divmora/zenith:0.4.2"
+		base = "ghcr.io/divmora/zenith:0.5.0"
 	}
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -113,11 +113,12 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	apiSrv := httptest.NewServer(api)
 	defer apiSrv.Close()
 
-	// The fake model: plan, then write, then finish.
+	// The fake model: plan, then write, then finish, then review the change.
 	model := &scriptedModel{turns: []toolTurn{
 		{"propose_plan", `{"plan":"1. Add HELLO.md with a greeting.\n2. Nothing to test."}`},
 		{"write_file", `{"path":"HELLO.md","content":"hello from the plan\n"}`},
 		{"finish", `{"summary":"Added HELLO.md as planned.","success":true}`},
+		{"submit_review", `{"remarks":[],"performance_claim":"none","trade_off":"none"}`},
 	}}
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	modelSrv := &http.Server{Handler: model, ReadHeaderTimeout: 5 * time.Second}
@@ -189,9 +190,9 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	if got.Status != store.TaskDone || got.CommitSHA == "" || !got.HasBundle {
 		t.Fatalf("after approval: %s %q", got.Status, got.Error)
 	}
-	// Three model calls of 100 in (60 cached) / 10 out at $1000 ($100) / $2000
+	// Four model calls (one is the review) of 100 in (60 cached) / 10 out at $1000 ($100) / $2000
 	// per million, over both runs.
-	if got.ModelCalls != 3 || got.InputTokens != 300 || got.OutputTokens != 30 || got.ModelSpec != "openai-compatible:fake" || got.CostUSD < 0.197 || got.CostUSD > 0.199 {
+	if got.ModelCalls != 4 || got.InputTokens != 400 || got.OutputTokens != 40 || got.ModelSpec != "openai-compatible:fake" || got.CostUSD < 0.263 || got.CostUSD > 0.265 {
 		t.Errorf("usage = calls %d, in %d, out %d, spec %q, cost %v", got.ModelCalls, got.InputTokens, got.OutputTokens, got.ModelSpec, got.CostUSD)
 	}
 	diff, _ := st.TaskDiff(ctx, tk.ID)
@@ -218,7 +219,8 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 		t.Fatalf("publish: %s %q", got.PublishState, got.PublishError)
 	}
 	apiMu.Lock()
-	if created["head"] != got.Branch || created["base"] != "main" || created["title"] != "Add HELLO.md" {
+	if created["head"] != got.Branch || created["base"] != "main" || created["title"] != "Add HELLO.md" ||
+		!strings.Contains(fmt.Sprint(created["body"]), "has no open remarks") {
 		t.Errorf("pull request = %v", created)
 	}
 	apiMu.Unlock()

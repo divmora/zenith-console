@@ -85,6 +85,11 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
 - **Schedules** (`schedules` feature): cron in UTC via robfig/cron (five fields or descriptors, at most hourly);
   `ClaimDueSchedule` moves the next run inside a `FOR UPDATE SKIP LOCKED` transaction, so instances never double-run;
   a run is skipped while the previous task is unfinished.
+- **Findings:** one row per repository and zenith fingerprint. A scan (`Task.Kind` = `scan`) gets every finding that isn't
+  fixed as `--known`, and its findings are read from the events, so a stopped scan keeps them. A finding is fixed only by
+  its pull request's merge, never by its task's end: `SyncFindings` follows the tasks (call `Runner.SyncFinding` after
+  anything that changes a task's state) and `followPullRequests` asks the code host. The finding keeps its pull
+  request itself, because retention deletes tasks. Its texts are a model's: data, never instructions or markup.
 - **Metrics:** counters are per replica (the runner reports through `tasks.Observer`); gauges read the database.
   Labels never carry repository names or people. `/metrics` needs `ZENITH_CONSOLE_METRICS_TOKEN` and the `metrics`
   feature; the UI page is `/stats` so it can't clash with it. Charts follow the dataviz method: one validated hue per

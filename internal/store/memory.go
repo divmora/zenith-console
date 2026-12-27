@@ -24,6 +24,7 @@ type Memory struct {
 	delivery map[string]time.Time
 	profiles map[string]ModelProfile
 	sched    map[string]Schedule
+	findings map[string]*memFinding
 }
 
 // NewMemory returns an empty in-memory store.

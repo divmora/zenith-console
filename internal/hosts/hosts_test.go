@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/divmora/zenith-console/internal/store"
 )
@@ -82,5 +83,38 @@ func TestGitLabAccessAndErrors(t *testing.T) {
 	}
 	if err := c.do(context.Background(), "GET", srv.URL+"/redirect", "tok", nil, nil); err == nil {
 		t.Error("a redirect must not be followed")
+	}
+}
+
+func TestPullRequest(t *testing.T) {
+	merged := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		platform, path, body, state string
+		at                          time.Time
+	}{
+		{"github", "/repos/acme/api/pulls/7", `{"state":"open","merged_at":null}`, store.PROpen, time.Time{}},
+		{"github", "/repos/acme/api/pulls/7", `{"state":"closed","merged_at":null}`, store.PRClosed, time.Time{}},
+		{"github", "/repos/acme/api/pulls/7", `{"state":"closed","merged_at":"2026-12-26T09:00:00Z"}`, store.PRMerged, merged},
+		{"gitlab", "/projects/acme%2Fapi/merge_requests/7", `{"state":"opened"}`, store.PROpen, time.Time{}},
+		{"gitlab", "/projects/acme%2Fapi/merge_requests/7", `{"state":"locked"}`, store.PROpen, time.Time{}},
+		{"gitlab", "/projects/acme%2Fapi/merge_requests/7", `{"state":"merged","merged_at":"2026-12-26T09:00:00Z"}`, store.PRMerged, merged},
+		{"gitlab", "/projects/acme%2Fapi/merge_requests/7", `{"state":"closed"}`, store.PRClosed, time.Time{}},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.URL.EscapedPath() != c.path {
+				t.Errorf("%s %s, want GET %s", r.Method, r.URL.EscapedPath(), c.path)
+			}
+			_, _ = w.Write([]byte(c.body))
+		}))
+		pr, err := New().PullRequest(context.Background(), "tok", store.Host{Platform: c.platform, APIURL: srv.URL}, "acme/api", 7)
+		srv.Close()
+		if err != nil || pr.State != c.state || !pr.MergedAt.Equal(c.at) {
+			t.Errorf("%s %s: %+v, %v", c.platform, c.body, pr, err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer srv.Close()
+	if _, err := New().PullRequest(context.Background(), "tok", store.Host{Platform: "github", APIURL: srv.URL}, "acme/api", 7); err == nil {
+		t.Error("an answer without a state counts as open")
 	}
 }

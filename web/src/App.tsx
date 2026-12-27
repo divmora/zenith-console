@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { NavLink, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, BarChart3, CalendarClock, ChevronRight, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScrollText, Sun, Warehouse, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, CalendarClock, ChevronRight, Cpu, KeyRound, ListTodo, LogOut, Moon, Plus, ScanSearch, ScrollText, Sun, Warehouse, type LucideIcon } from "lucide-react";
 import { get, post, setCSRF } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +21,8 @@ import type { Me } from "@/types";
 import TasksPage from "@/pages/Tasks";
 import NewTaskPage from "@/pages/NewTask";
 import TaskPage from "@/pages/Task";
+import FindingsPage from "@/pages/Findings";
+import FindingPage from "@/pages/Finding";
 import ReposPage from "@/pages/Repos";
 import LicensePage from "@/pages/License";
 import ModelsPage from "@/pages/Models";
@@ -62,6 +64,8 @@ export default function App() {
               <Route path="/" element={<TasksPage />} />
               <Route path="/tasks/new" element={<NewTaskPage />} />
               <Route path="/tasks/:id" element={<TaskPage />} />
+              <Route path="/findings" element={<FindingsPage />} />
+              <Route path="/findings/:id" element={<FindingPage />} />
               <Route path="/repos" element={<ReposPage />} />
               <Route path="/models" element={<ModelsPage />} />
               <Route path="/usage" element={<UsagePage />} />
@@ -90,6 +94,7 @@ function useNav(): { label: string; items: NavItem[] }[] {
       items: [
         // Task pages belong to Tasks; the new task form has its own button.
         { to: "/", label: "Tasks", icon: ListTodo, match: (p) => p === "/" || (p.startsWith("/tasks/") && p !== "/tasks/new") },
+        { to: "/findings", label: "Findings", icon: ScanSearch, match: prefix("/findings") },
         { to: "/schedules", label: "Schedules", icon: CalendarClock, match: prefix("/schedules") },
         { to: "/repos", label: "Repositories", icon: Warehouse, match: prefix("/repos") },
       ],

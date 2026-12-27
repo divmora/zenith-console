@@ -151,12 +151,19 @@ func (p *Postgres) DeleteRepo(ctx context.Context, id string) error {
 }
 
 func (p *Postgres) CreateTask(ctx context.Context, t Task) (Task, error) {
+	return p.insertTask(ctx, p.pool, t)
+}
+
+// insertTask queues t with db: the pool or a transaction.
+func (p *Postgres) insertTask(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, t Task) (Task, error) {
 	t.ID, t.CreatedAt, t.Status = uuid.NewString(), p.ts(), TaskQueued
-	_, err := p.pool.Exec(ctx, `INSERT INTO tasks (id, repo_id, host_id, repo_path, base_branch, prompt, persona, model, status, created_by, created_at, approve_plan,
-		source, issue_number, issue_url, project_id)
-		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+	_, err := db.Exec(ctx, `INSERT INTO tasks (id, repo_id, host_id, repo_path, base_branch, prompt, persona, model, status, created_by, created_at, approve_plan,
+		source, issue_number, issue_url, project_id, kind, finding_id)
+		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULLIF($18, '')::uuid)`,
 		t.ID, t.RepoID, t.HostID, t.RepoPath, t.BaseBranch, t.Prompt, t.Persona, t.Model, t.Status, t.CreatedBy, t.CreatedAt, t.ApprovePlan,
-		t.Source, t.IssueNumber, t.IssueURL, t.ProjectID)
+		t.Source, t.IssueNumber, t.IssueURL, t.ProjectID, t.Kind, t.FindingID)
 	if err != nil {
 		return Task{}, fmt.Errorf("store: create task: %w", err)
 	}
@@ -168,7 +175,7 @@ const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text,
 	image, result::text, branch, commit_sha, diff_truncated, diff IS NOT NULL, bundle IS NOT NULL,
 	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
 	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at,
-	source, issue_number, issue_url, project_id,
+	source, issue_number, issue_url, project_id, kind, COALESCE(finding_id::text, ''),
 	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd`
 
 func scanTask(row pgx.Row) (Task, error) {
@@ -179,7 +186,7 @@ func scanTask(row pgx.Row) (Task, error) {
 		&t.CancelRequested, &t.CancelledBy, &t.Image, &result, &t.Branch, &t.CommitSHA, &t.DiffTruncated, &t.HasDiff, &t.HasBundle,
 		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
 		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt,
-		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID,
+		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID, &t.Kind, &t.FindingID,
 		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
