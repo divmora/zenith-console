@@ -36,6 +36,9 @@ type TaskUsage struct {
 	CachedTokens int64
 	ModelCalls   int
 	CostUSD      float64
+	// The review's part of the tokens and the cost above.
+	ReviewTokens  int64
+	ReviewCostUSD float64
 }
 
 // RepoUsage sums usage for one repository.
@@ -45,6 +48,9 @@ type RepoUsage struct {
 	InputTokens  int64   `json:"input_tokens"`
 	OutputTokens int64   `json:"output_tokens"`
 	CostUSD      float64 `json:"cost_usd"`
+	// The part that reviewing the changes used.
+	ReviewTokens  int64   `json:"review_tokens"`
+	ReviewCostUSD float64 `json:"review_cost_usd"`
 }
 
 // DayStat sums the tasks that finished on one UTC day.

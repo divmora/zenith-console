@@ -316,6 +316,7 @@ func (m *Memory) FinishTask(_ context.Context, id string, f Finish) error {
 	t.ResumeAction, t.ResumeText = "", ""
 	if u := f.Usage; u != nil {
 		t.ModelSpec, t.InputTokens, t.OutputTokens, t.CachedTokens, t.ModelCalls, t.CostUSD = u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD
+		t.ReviewTokens, t.ReviewCostUSD = u.ReviewTokens, u.ReviewCostUSD
 	}
 	if f.Publish {
 		t.PublishState, t.PublishStartedAt, t.PublishedBy = PublishRunning, &now, t.CreatedBy
@@ -620,6 +621,8 @@ func (m *Memory) UsageByRepo(_ context.Context, since time.Time) ([]RepoUsage, e
 		u.InputTokens += t.InputTokens
 		u.OutputTokens += t.OutputTokens
 		u.CostUSD += t.CostUSD
+		u.ReviewTokens += t.ReviewTokens
+		u.ReviewCostUSD += t.ReviewCostUSD
 	}
 	out := []RepoUsage{}
 	for _, u := range by {

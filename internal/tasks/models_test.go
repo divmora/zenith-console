@@ -19,7 +19,7 @@ import (
 func usageResult(seq int) []byte {
 	return ev(seq, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "done", "task": "t", "model": "anthropic:claude-x,bedrock:q",
 		"steps": 3, "usage": map[string]any{"input_tokens": 2_000_000, "output_tokens": 100_000, "cached_input_tokens": 1_500_000, "model_calls": 7,
-			"cost": 3.45, "currency": "USD"}, "limits": map[string]any{}}})
+			"cost": 3.45, "currency": "USD", "review": map[string]any{"input_tokens": 400_000, "output_tokens": 20_000, "model_calls": 2, "cost": 0.9, "currency": "USD"}}, "limits": map[string]any{}}})
 }
 
 func TestModelProfilesUsageAndCost(t *testing.T) {
@@ -50,7 +50,8 @@ func TestModelProfilesUsageAndCost(t *testing.T) {
 	}
 	// The cost is zenith's: 0.5M input at $3/M, 1.5M cached at $0.3/M and 0.1M output at $15/M.
 	if got.InputTokens != 2_000_000 || got.OutputTokens != 100_000 || got.CachedTokens != 1_500_000 || got.ModelCalls != 7 ||
-		got.ModelSpec != "anthropic:claude-x,bedrock:q" || got.CostUSD != 3.45 {
+		got.ModelSpec != "anthropic:claude-x,bedrock:q" || got.CostUSD != 3.45 ||
+		got.ReviewTokens != 420_000 || got.ReviewCostUSD != 0.9 {
 		t.Errorf("usage = %+v", got)
 	}
 
@@ -114,15 +115,16 @@ func TestDailyBudgets(t *testing.T) {
 	first := e.task(t, nil)
 	e.start(t)
 	e.wait(t, first.ID, finished)
-	// The repository used 2.1M of its 2.5M today: the next task gets the 0.4M left.
+	// The repository used 2.1M of its 2.5M today: the next task gets the 0.4M left,
+	// a quarter of it for the review.
 	second := e.task(t, nil)
 	e.r.Wake()
 	e.wait(t, second.ID, finished)
 	calls := e.fake.CallsSeen()
-	if i := slices.Index(calls[0].Args, "--max-tokens"); i < 0 || calls[0].Args[i+1] != "2500000" {
+	if i := slices.Index(calls[0].Args, "--max-tokens"); i < 0 || calls[0].Args[i+1] != "2000000" {
 		t.Errorf("first task's limit: %q", calls[0].Args)
 	}
-	if i := slices.Index(calls[1].Args, "--max-tokens"); i < 0 || calls[1].Args[i+1] != "400000" {
+	if i := slices.Index(calls[1].Args, "--max-tokens"); i < 0 || calls[1].Args[i+1] != "300000" {
 		t.Errorf("second task's limit: %q", calls[1].Args)
 	}
 	// Now 4.2M are used: over both budgets, the third task doesn't start.

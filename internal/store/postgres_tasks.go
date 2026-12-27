@@ -190,7 +190,7 @@ const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text,
 	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
 	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at,
 	source, issue_number, issue_url, project_id, kind, COALESCE(finding_id::text, ''), COALESCE(pull_request_id::text, ''), start_after,
-	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd, max_tokens`
+	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd, max_tokens, review_tokens, review_cost_usd`
 
 func scanTask(row pgx.Row) (Task, error) {
 	var t Task
@@ -201,7 +201,7 @@ func scanTask(row pgx.Row) (Task, error) {
 		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
 		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt,
 		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID, &t.Kind, &t.FindingID, &t.PullRequestID, &t.StartAfter,
-		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD, &t.MaxTokens)
+		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD, &t.MaxTokens, &t.ReviewTokens, &t.ReviewCostUSD)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -331,12 +331,14 @@ func (p *Postgres) FinishTask(ctx context.Context, id string, f Finish) error {
 		cached_tokens = CASE WHEN $13 THEN $17 ELSE cached_tokens END,
 		model_calls = CASE WHEN $13 THEN $18 ELSE model_calls END,
 		cost_usd = CASE WHEN $13 THEN $19 ELSE cost_usd END,
+		review_tokens = CASE WHEN $13 THEN $21 ELSE review_tokens END,
+		review_cost_usd = CASE WHEN $13 THEN $22 ELSE review_cost_usd END,
 		publish_state = CASE WHEN $20 THEN 'running' ELSE publish_state END,
 		publish_started_at = CASE WHEN $20 THEN $11 ELSE publish_started_at END,
 		published_by = CASE WHEN $20 THEN created_by ELSE published_by END
 		WHERE id = $1`,
 		id, f.Status, f.ExitCode, f.Error, result, f.Branch, f.CommitSHA, diff, f.DiffTruncated, bundle, p.ts(), checkpoint,
-		hasUsage, u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD, f.Publish)
+		hasUsage, u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD, f.Publish, u.ReviewTokens, u.ReviewCostUSD)
 	if err != nil {
 		return fmt.Errorf("store: finish task: %w", err)
 	}
@@ -579,7 +581,8 @@ func (p *Postgres) TokensUsed(ctx context.Context, since time.Time, repoPath str
 
 func (p *Postgres) UsageByRepo(ctx context.Context, since time.Time) ([]RepoUsage, error) {
 	rows, err := p.pool.Query(ctx, `SELECT repo_path, count(*), COALESCE(sum(input_tokens), 0)::bigint, COALESCE(sum(output_tokens), 0)::bigint,
-		COALESCE(sum(cost_usd), 0) FROM tasks WHERE finished_at >= $1 AND kind <> 'setup' GROUP BY repo_path
+		COALESCE(sum(cost_usd), 0), COALESCE(sum(review_tokens), 0)::bigint, COALESCE(sum(review_cost_usd), 0)
+		FROM tasks WHERE finished_at >= $1 AND kind <> 'setup' GROUP BY repo_path
 		ORDER BY sum(cost_usd) DESC, sum(input_tokens + output_tokens) DESC`, since.UTC())
 	if err != nil {
 		return nil, err
@@ -588,7 +591,7 @@ func (p *Postgres) UsageByRepo(ctx context.Context, since time.Time) ([]RepoUsag
 	out := []RepoUsage{}
 	for rows.Next() {
 		var u RepoUsage
-		if err := rows.Scan(&u.RepoPath, &u.Tasks, &u.InputTokens, &u.OutputTokens, &u.CostUSD); err != nil {
+		if err := rows.Scan(&u.RepoPath, &u.Tasks, &u.InputTokens, &u.OutputTokens, &u.CostUSD, &u.ReviewTokens, &u.ReviewCostUSD); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

@@ -355,8 +355,8 @@ func TestModelsAndUsageContract(t *testing.T) {
 				return tk.ID
 			}
 			id := run("acme/api", base.Add(2*time.Hour), &TaskUsage{ModelSpec: "bedrock:q", InputTokens: 1000, OutputTokens: 100, CachedTokens: 600, ModelCalls: 4, CostUSD: 0.01})
-			_ = s.FinishTask(ctx, id, Finish{Status: TaskDone, ExitCode: &code, Usage: &TaskUsage{ModelSpec: "bedrock:q", InputTokens: 3000, OutputTokens: 300, ModelCalls: 9, CostUSD: 0.03}})
-			if got, _ := s.GetTask(ctx, id); got.InputTokens != 3000 || got.ModelCalls != 9 || got.CostUSD != 0.03 || got.ModelSpec != "bedrock:q" {
+			_ = s.FinishTask(ctx, id, Finish{Status: TaskDone, ExitCode: &code, Usage: &TaskUsage{ModelSpec: "bedrock:q", InputTokens: 3000, OutputTokens: 300, ModelCalls: 9, CostUSD: 0.03, ReviewTokens: 700, ReviewCostUSD: 0.01}})
+			if got, _ := s.GetTask(ctx, id); got.InputTokens != 3000 || got.ModelCalls != 9 || got.CostUSD != 0.03 || got.ReviewTokens != 700 || got.ReviewCostUSD != 0.01 || got.ModelSpec != "bedrock:q" {
 				t.Errorf("usage not replaced: %+v", got)
 			}
 			_ = s.FinishTask(ctx, id, Finish{Status: TaskDone, ExitCode: &code})
@@ -374,7 +374,7 @@ func TestModelsAndUsageContract(t *testing.T) {
 				t.Errorf("TokensUsed(web) = %d", n)
 			}
 			by, err := s.UsageByRepo(ctx, since)
-			if err != nil || len(by) != 2 || by[0].RepoPath != "acme/web" || by[0].CostUSD != 0.5 || by[1].InputTokens != 3000 || by[1].Tasks != 1 {
+			if err != nil || len(by) != 2 || by[0].RepoPath != "acme/web" || by[0].CostUSD != 0.5 || by[1].InputTokens != 3000 || by[1].ReviewTokens != 700 || by[1].ReviewCostUSD != 0.01 || by[0].ReviewTokens != 0 || by[1].Tasks != 1 {
 				t.Errorf("UsageByRepo = %+v, %v", by, err)
 			}
 		})

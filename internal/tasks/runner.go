@@ -349,9 +349,14 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	// The model: the task's profile (or the default) with fallbacks; a
 	// resumed task keeps the model that made its plan.
 	var model models.Resolved
+	var reviewing review
 	var maxTokens int64
 	if t.Kind != store.KindSetup {
 		if model, err = r.model(parent, t, cp.Model); err != nil {
+			fail("%v", err)
+			return
+		}
+		if reviewing, err = r.review(parent, t, &model); err != nil {
 			fail("%v", err)
 			return
 		}
@@ -467,11 +472,16 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	env := r.passEnv()
 	maps.Copy(env, repoEnv.agent)
 	maps.Copy(env, model.Env)
-	args := append(r.zenithArgs(t, model, maxTokens, timeLeft(ctx)), rev.args...)
-	if len(repoEnv.agent) > 0 {
-		args = append(args, "--pass-env", strings.Join(slices.Sorted(maps.Keys(repoEnv.agent)), ","))
+	args := func(rv review) []string {
+		agentTokens, reviewArgs := rv.args(maxTokens)
+		args := append(r.zenithArgs(t, model, agentTokens, timeLeft(ctx)), rev.args...)
+		args = append(args, reviewArgs...)
+		if len(repoEnv.agent) > 0 {
+			args = append(args, "--pass-env", strings.Join(slices.Sorted(maps.Keys(repoEnv.agent)), ","))
+		}
+		return args
 	}
-	exit, logs, runErr := sb.Run(ctx, args, env, func(line []byte) {
+	onLine := func(line []byte) {
 		line = repoEnv.hidden.JSON(line)
 		var h eventHead
 		if err := json.Unmarshal(line, &h); err != nil || h.Type == "" {
@@ -495,7 +505,12 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 			found = append(found, *h.Finding)
 		}
 		r.Hub.Notify(t.ID)
-	})
+	}
+	exit, logs, runErr := sb.Run(ctx, args(reviewing), env, onLine)
+	if runErr == nil && exit == protocol.ExitUsage && result == nil && refusesReviewFlags(logs) {
+		log.Info("the zenith image doesn't review changes (that needs zenith 0.5.0 or newer): running without a review", "image", t.Image)
+		exit, logs, runErr = sb.Run(ctx, args(review{}), env, onLine)
+	}
 	code := exit
 	f := store.Finish{ExitCode: &code, Result: result}
 	switch {
@@ -707,15 +722,16 @@ func (r *Runner) model(ctx context.Context, t store.Task, planSpec string) (mode
 		return models.Resolved{Spec: spec, Env: map[string]string{}}, nil
 	}
 	if planSpec != "" {
-		prices := r.Models.PricesFor(ctx, planSpec)
+		profiles := r.Models.ProfilesFor(ctx, planSpec)
+		prices := models.PricesFor(profiles)
 		if p, ok := r.Models.BySpec(ctx, planSpec); ok {
-			return models.Resolved{Env: r.Models.Env(p), Primary: p, Prices: prices}, nil
+			return models.Resolved{Env: r.Models.Env(p), Primary: p, Profiles: profiles, Prices: prices}, nil
 		}
 		res, err := r.Models.Resolve(ctx, "")
 		if err != nil && !errors.Is(err, models.ErrNoModel) {
 			return models.Resolved{}, err
 		}
-		return models.Resolved{Env: res.Env, Prices: prices}, nil
+		return models.Resolved{Env: res.Env, Profiles: res.Profiles, Prices: prices}, nil
 	}
 	res, err := r.Models.Resolve(ctx, t.Model)
 	if err != nil && t.Kind == store.KindRevise && t.Model != "" {
@@ -733,8 +749,12 @@ const costCurrency = "USD"
 
 // usage is the task's usage and cost from zenith's result.
 func usage(res protocol.Result) *store.TaskUsage {
-	return &store.TaskUsage{ModelSpec: res.Model, InputTokens: int64(res.Usage.InputTokens), OutputTokens: int64(res.Usage.OutputTokens),
+	u := &store.TaskUsage{ModelSpec: res.Model, InputTokens: int64(res.Usage.InputTokens), OutputTokens: int64(res.Usage.OutputTokens),
 		CachedTokens: int64(res.Usage.CachedInputTokens), ModelCalls: res.Usage.ModelCalls, CostUSD: costUSD(res.Usage)}
+	if rv := res.Usage.Review; rv != nil {
+		u.ReviewTokens, u.ReviewCostUSD = int64(rv.Total()), costUSD(*rv)
+	}
+	return u
 }
 
 // costUSD is the cost zenith worked out at the prices it was given. When

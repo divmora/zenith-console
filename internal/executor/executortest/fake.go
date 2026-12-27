@@ -22,6 +22,8 @@ type Script struct {
 	RunErr   error
 	// Block makes Run wait until its context ends (for cancel tests).
 	Block bool
+	// Zenith picks what a run of zenith does from its arguments (optional).
+	Zenith func(args []string) Script
 	// Started is closed when Run starts (optional).
 	Started chan struct{}
 	Diff    string
@@ -180,6 +182,10 @@ func (s *sandbox) Run(ctx context.Context, args []string, env map[string]string,
 	s.f.mu.Lock()
 	s.f.Calls = append(s.f.Calls, Call{JobID: s.job.ID, Args: args, Env: maps.Clone(env), Written: maps.Clone(s.written), Git: s.git})
 	s.f.mu.Unlock()
+	sc := s.s
+	if sc.Zenith != nil {
+		sc = sc.Zenith(args)
+	}
 	if s.s.Started != nil {
 		// Scripts are copied per sandbox but share the channel: close once.
 		s.f.mu.Lock()
@@ -190,14 +196,14 @@ func (s *sandbox) Run(ctx context.Context, args []string, env map[string]string,
 		}
 		s.f.mu.Unlock()
 	}
-	for _, l := range s.s.Lines {
+	for _, l := range sc.Lines {
 		onLine(l)
 	}
-	if s.s.Block {
+	if sc.Block {
 		<-ctx.Done()
-		return 0, s.s.Logs, ctx.Err()
+		return 0, sc.Logs, ctx.Err()
 	}
-	return s.s.ExitCode, s.s.Logs, s.s.RunErr
+	return sc.ExitCode, sc.Logs, sc.RunErr
 }
 
 func (s *sandbox) Diff(_ context.Context, _, _ string, limit int) (string, bool, error) {

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { ModelProfile, ModelsList } from "@/types";
+import type { ModelProfile, ModelsList, ReviewChoice } from "@/types";
 
 export default function ModelsPage() {
   const me = useMe();
@@ -134,6 +134,7 @@ export default function ModelsPage() {
           )}
         </CardContent>
       </Card>
+      <ReviewCard data={data} admin={admin} onSave={(c) => run(() => put("/api/v1/review", c))} />
       {admin && (
         <ModelForm
           key={editing?.name ?? "new"}
@@ -144,6 +145,54 @@ export default function ModelsPage() {
         />
       )}
     </>
+  );
+}
+
+// ReviewCard sets how zenith reviews a finished change.
+function ReviewCard({ data, admin, onSave }: { data: ModelsList; admin: boolean; onSave: (c: Omit<ReviewChoice, "conflicts">) => void }) {
+  const { off, model, conflicts } = data.review;
+  const profile = data.profiles.find((p) => p.name === model);
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <CardTitle className="text-base">Review of the change</CardTitle>
+        <CardDescription>
+          When the agent is done and the checks pass, a separate conversation looks for bugs, unasked changes and claims that nothing supports. Serious
+          remarks go back to the agent before it commits. This uses extra tokens, which the Usage page shows, and needs zenith 0.5.0 or newer.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="size-4 accent-primary" checked={!off} disabled={!admin} onChange={(e) => onSave({ off: !e.target.checked, model })} />
+          Review every change
+        </label>
+        {!off && (
+          <div className="max-w-sm">
+            <Field label="Reviewed by" htmlFor="review-model">
+              <Select id="review-model" value={model} disabled={!admin} onChange={(e) => onSave({ off, model: e.target.value })}>
+                <option value="">The task's own model</option>
+                {data.profiles.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+        )}
+        {!off && profile && !profile.key_set && (
+          <p className="text-sm text-warning">
+            The console has no key for {model} (<code>{keyLabel(profile, data)}</code>).
+          </p>
+        )}
+        {!off && conflicts.length > 0 && (
+          <p className="text-sm text-warning">
+            Tasks with {conflicts.join(", ")} are reviewed by their own model: {model} needs another key, endpoint or region for the same provider, and a task
+            can only have one.
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

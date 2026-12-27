@@ -105,9 +105,12 @@ type Task struct {
 	CachedTokens int64   `json:"cached_tokens"`
 	ModelCalls   int     `json:"model_calls"`
 	CostUSD      float64 `json:"cost_usd"`
-	IssueNumber  int     `json:"issue_number,omitempty"`
-	IssueURL     string  `json:"issue_url,omitempty"`
-	ProjectID    string  `json:"-"`
+	// The part of it that reviewing the change used.
+	ReviewTokens  int64   `json:"review_tokens,omitempty"`
+	ReviewCostUSD float64 `json:"review_cost_usd,omitempty"`
+	IssueNumber   int     `json:"issue_number,omitempty"`
+	IssueURL      string  `json:"issue_url,omitempty"`
+	ProjectID     string  `json:"-"`
 
 	Status          string     `json:"status"`
 	ExitCode        *int       `json:"exit_code,omitempty"`

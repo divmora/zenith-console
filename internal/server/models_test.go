@@ -79,6 +79,34 @@ func TestModelsAPI(t *testing.T) {
 		t.Errorf("delete a fallback: %d", code)
 	}
 
+	// The review of changes: on by the task's model, until an admin changes it.
+	var rv struct {
+		Review struct {
+			Off       bool     `json:"off"`
+			Model     string   `json:"model"`
+			Conflicts []string `json:"conflicts"`
+		} `json:"review"`
+	}
+	e.do(t, "GET", "/api/v1/models", nil, &rv)
+	if rv.Review.Off || rv.Review.Model != "" || rv.Review.Conflicts == nil {
+		t.Errorf("review = %+v", rv.Review)
+	}
+	if code := e.do(t, "PUT", "/api/v1/review", map[string]any{"model": "nope"}, nil); code != http.StatusBadRequest {
+		t.Errorf("unknown review model: %d", code)
+	}
+	put("reviewer", map[string]any{"provider": "openai", "model": "gpt-r"})
+	if code := e.do(t, "PUT", "/api/v1/review", map[string]any{"model": "reviewer"}, nil); code != http.StatusOK {
+		t.Errorf("set the review model: %d", code)
+	}
+	// "work" has another key for the same provider.
+	e.do(t, "GET", "/api/v1/models", nil, &rv)
+	if rv.Review.Model != "reviewer" || len(rv.Review.Conflicts) != 1 || rv.Review.Conflicts[0] != "work" {
+		t.Errorf("review = %+v", rv.Review)
+	}
+	if code := e.do(t, "DELETE", "/api/v1/models/reviewer", nil, nil); code != http.StatusConflict {
+		t.Errorf("delete the review model: %d", code)
+	}
+
 	// Tasks name a profile.
 	_, repo := e.addRepo(t)
 	if code := e.do(t, "POST", "/api/v1/tasks", map[string]any{"repo_id": repo.ID, "task": "x", "model": "missing"}, nil); code != http.StatusBadRequest {
@@ -108,6 +136,9 @@ func TestModelsAPI(t *testing.T) {
 	}
 	if code := put("x", map[string]any{"provider": "openai", "model": "m"}); code != http.StatusForbidden {
 		t.Errorf("member puts a model: %d", code)
+	}
+	if code := e.do(t, "PUT", "/api/v1/review", map[string]any{"off": true}, nil); code != http.StatusForbidden {
+		t.Errorf("member turns the review off: %d", code)
 	}
 }
 
