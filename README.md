@@ -44,7 +44,7 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_SESSION_TTL` | | Default `12h`. |
 | `ZENITH_CONSOLE_LICENSE_KEY` / `_LICENSE_FILE` | | A Divmora licence key. Without one, an admin can paste a key in the UI. |
 | `ZENITH_CONSOLE_ADDR` | | Listen address, default `:8080`. |
-| `ZENITH_CONSOLE_ZENITH_IMAGE` | | The zenith image tasks run in, default `ghcr.io/divmora/zenith:0.4.2`. |
+| `ZENITH_CONSOLE_ZENITH_IMAGE` | | The zenith image tasks run in, default `ghcr.io/divmora/zenith:0.5.0`. |
 | Model keys | | The variables the **Models** page's profiles name: a provider's own (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or `ZENITH_MODEL_KEY_<NAME>`; for Bedrock, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`. |
 | `ZENITH_CONSOLE_DEFAULT_MODEL` | | Only until a profile exists on the Models page: a zenith model spec, with its variables listed in `SANDBOX_PASS_ENV`. |
 | `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Extra variables copied into the agent's sandbox. The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) also reach the clone and publishing. |
@@ -77,7 +77,9 @@ Health checks: `GET /healthz` (process) and `GET /readyz` (database).
    first** to have the agent only read the code and propose a plan; approve it (with an optional note) or ask for a
    new one.
 3. The task page follows the agent live (steps, tool calls, checks), then shows the result, whether zenith verified
-   it, and the diff.
+   it, and the diff. After the checks, zenith (0.5.0 or newer) has the change reviewed in a separate conversation with
+   the same model and may send it back to the agent, so a task uses more tokens and time than before. Remarks that stay
+   open are among the result's warnings and in the pull request.
 4. **Open pull request** pushes the agent's branch and opens the pull request (merge request on GitLab). Unverified
    work opens as a draft by default; a commit with lines that look like credentials needs an approver or admin to
    confirm.
@@ -122,7 +124,8 @@ environment and its own process can't be read through `/proc`).
 zenith (`--price`), which charges each call at the prices of the model that answered. Calls of a model without prices
 count as 0. The pull requests zenith opens then name the task's cost next to its tokens. With a licence that has `budgets`, admins set
 daily token budgets (UTC) for all repositories and for each repository: a task that would start over a budget doesn't
-start, and a running one is given what is left (`--max-tokens`).
+start, and a running one is given what is left (`--max-tokens`). Zenith's review of the change comes on top of that, with
+at most 500,000 tokens per run; they count towards the day's use.
 
 ### Kubernetes (paid)
 

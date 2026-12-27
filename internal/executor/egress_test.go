@@ -198,7 +198,7 @@ func TestDockerEgress(t *testing.T) {
 	}
 	image := os.Getenv("ZENITH_CONSOLE_TEST_IMAGE")
 	if image == "" {
-		image = "ghcr.io/divmora/zenith:0.4.2"
+		image = "ghcr.io/divmora/zenith:0.5.0"
 	}
 	out, err := exec.Command("docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").Output()
 	if err != nil {
