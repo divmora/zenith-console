@@ -454,6 +454,24 @@ func (s *Service) ProfilesFor(ctx context.Context, chain string) []store.ModelPr
 	return out
 }
 
+// Add gives r what the profiles need, next to what it has. It leaves out those
+// that don't fit (see fits): their models get the variables of the ones
+// before them.
+func (s *Service) Add(r *Resolved, profiles []store.ModelProfile) {
+	if r.Env == nil {
+		r.Env = map[string]string{}
+	}
+	for _, p := range profiles {
+		env := s.Env(p)
+		if !r.fits(p, env) {
+			r.Skipped = append(r.Skipped, p.Name)
+			continue
+		}
+		maps.Copy(r.Env, env)
+		r.Profiles = append(r.Profiles, p)
+	}
+}
+
 // PricesFor returns zenith's --price values for profiles that have prices.
 func PricesFor(profiles []store.ModelProfile) []string {
 	var out []string

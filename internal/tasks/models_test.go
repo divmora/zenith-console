@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -101,6 +102,60 @@ func TestResumeKeepsPrices(t *testing.T) {
 		if !strings.Contains(args, "--price openai:a=1,1,1,2 --price bedrock:b=3,0.5,3,4 --price-currency USD") || strings.Contains(args, "--model") {
 			t.Errorf("%s args = %q", action, args)
 		}
+	}
+}
+
+// zenith doesn't start when the key of any model in the checkpoint's chain is
+// missing.
+func TestResumeKeepsKeys(t *testing.T) {
+	ctx := context.Background()
+	vars := map[string]string{"ZENITH_MODEL_KEY_LOCAL": "k-local", "ANTHROPIC_API_KEY": "k-claude", "OPENAI_API_KEY": "k-openai",
+		"ZENITH_MODEL_KEY_OTHER": "k-other"}
+	local := store.ModelProfile{Name: "local", Provider: "openai-compatible", Model: "l", APIKeyEnv: "ZENITH_MODEL_KEY_LOCAL", BaseURL: "https://llm.example.com/v1"}
+	claude := store.ModelProfile{Name: "claude", Provider: "anthropic", Model: "c"}
+	gpt := store.ModelProfile{Name: "gpt", Provider: "openai", Model: "g"}
+	localEnv := map[string]string{"OPENAI_COMPATIBLE_API_KEY": "k-local", "OPENAI_COMPATIBLE_BASE_URL": "https://llm.example.com/v1"}
+	with := func(env map[string]string, k, v string) map[string]string {
+		env = maps.Clone(env)
+		env[k] = v
+		return env
+	}
+	for name, c := range map[string]struct {
+		profiles []store.ModelProfile
+		def      string
+		chain    string
+		want     map[string]string
+	}{
+		"two providers":    {[]store.ModelProfile{local, claude, gpt}, "gpt", "openai-compatible:l,anthropic:c", with(localEnv, "ANTHROPIC_API_KEY", "k-claude")},
+		"fallback is gone": {[]store.ModelProfile{local, gpt}, "gpt", "openai-compatible:l,anthropic:c", localEnv},
+		// The default model's variables stand in for the missing profile's.
+		"first is gone": {[]store.ModelProfile{claude, gpt}, "gpt", "openai:old,anthropic:c",
+			map[string]string{"OPENAI_API_KEY": "k-openai", "ANTHROPIC_API_KEY": "k-claude"}},
+		// A key never goes to another profile's endpoint.
+		"changed since": {[]store.ModelProfile{local, {Name: "other", Provider: "openai-compatible", Model: "o", APIKeyEnv: "ZENITH_MODEL_KEY_OTHER"}}, "local",
+			"openai-compatible:l,openai-compatible:o", localEnv},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, nil, nil)
+			e.r.Models = &models.Service{Store: e.st, Getenv: func(k string) string { return vars[k] }}
+			for _, p := range c.profiles {
+				if _, err := e.st.PutModelProfile(ctx, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.r.Models.SetChoice(ctx, models.Choice{Default: c.def}); err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []string{store.ResumeApprove, store.ResumeFeedback} {
+				m, err := e.r.model(ctx, store.Task{ResumeAction: action}, c.chain)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !maps.Equal(m.Env, c.want) {
+					t.Errorf("%s: env = %v, want %v", action, m.Env, c.want)
+				}
+			}
+		})
 	}
 }
 
