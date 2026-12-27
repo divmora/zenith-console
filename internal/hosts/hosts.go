@@ -80,7 +80,7 @@ func (c *Client) do(ctx context.Context, method, u, token string, in, out any) e
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg := strings.TrimSpace(string(data))
 		if len(msg) > 300 {

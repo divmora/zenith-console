@@ -133,6 +133,7 @@ func TestDevServe(t *testing.T) {
 		Source: store.SourceIssue, IssueNumber: 57, IssueURL: "https://github.com/acme/storefront/issues/57"})
 
 	devFindings(ctx, st, api, web)
+	devReview(ctx, st, api)
 	nightly := time.Now().Add(20 * time.Hour)
 	_, _ = st.CreateSchedule(ctx, store.Schedule{Name: "Nightly security review", RepoID: api.ID, Cron: "0 2 * * *", Persona: "sentinel", Enabled: true, NextRunAt: &nightly, CreatedBy: "asha@example.com"})
 	weekly := time.Now().Add(100 * time.Hour)
@@ -207,6 +208,29 @@ func devFindings(ctx context.Context, st *store.Memory, api, web store.Repo) {
 	id := add(api, 26*time.Hour, "sentinel", protocol.Finding{Title: "A test key is committed in the fixtures", Category: "security", Severity: "high", Path: "testdata/key.pem", StartLine: 1,
 		Evidence: "[REDACTED]", Description: "d", SuggestedFix: "s", HowToCheck: "h"})
 	_, _ = st.DismissFinding(ctx, id, "asha@example.com", "A throwaway key that only the tests use.")
+}
+
+// devReview adds a finished task for review comments, on the pull request
+// that the history opened.
+func devReview(ctx context.Context, st *store.Memory, r store.Repo) {
+	pr, err := st.FindPullRequest(ctx, r.ID, 1)
+	if err != nil {
+		return
+	}
+	comments := []store.ReviewComment{
+		{Kind: store.CommentThread, ReplyTo: "1", Comment: protocol.Comment{ID: "1", Author: "ravi-k", Path: "internal/http/router.go", Line: 21, Body: "Return the build version too."}},
+		{Kind: store.CommentThread, ReplyTo: "2", Comment: protocol.Comment{ID: "2", Author: "ravi-k", Path: "internal/http/health.go", Line: 9, Body: "Does this need a lock?"}},
+		{Kind: store.CommentGeneral, Comment: protocol.Comment{ID: "comment-3", Author: "ravi-k", Body: "Mention it in the README."}},
+	}
+	tk, _, _ := st.QueueReviewComments(ctx, pr.ID, store.Task{Prompt: "Address the review comments on pull request #1", CreatedBy: "github:ravi-k"}, comments, time.Now())
+	verified := true
+	res, _ := json.Marshal(protocol.Result{V: 1, Status: protocol.StatusDone, Summary: "`/healthz` returns the build version, and the README lists it.", Task: tk.Prompt,
+		Model: "bedrock:qwen.qwen3-coder-next", Branch: "zenith/healthz", CommitSHA: "8c1f0a2b7d", Revision: true, Verified: &verified, Comments: []protocol.HandledComment{
+			{ID: "1", Author: "ravi-k", Path: "internal/http/router.go", Line: 21, Outcome: protocol.CommentChanged, Note: "`health` now writes `version.Version`; the test checks it."},
+			{ID: "2", Author: "ravi-k", Path: "internal/http/health.go", Line: 9, Outcome: protocol.CommentNotChanged, Note: "The version is set at build time and never written, so reading it needs no lock."},
+			{ID: "comment-3", Author: "ravi-k", Outcome: protocol.CommentChanged, Note: "Added to the endpoints table."}}})
+	_ = st.FinishTask(ctx, tk.ID, store.Finish{Status: store.TaskDone, Result: res, Branch: "zenith/healthz", CommitSHA: "8c1f0a2b7d", Bundle: []byte("b"), Publish: true})
+	_ = st.FinishPublish(ctx, tk.ID, store.PublishOutcome{URL: pr.URL, Number: pr.Number})
 }
 
 var devFinding = protocol.Finding{Title: "SQL injection in the payment search", Category: "security", Severity: "high",

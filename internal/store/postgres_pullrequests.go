@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -82,4 +83,66 @@ func (p *Postgres) TaskReviseInput(ctx context.Context, taskID string) (ReviseIn
 		return in, err
 	}
 	return in, json.Unmarshal([]byte(*data), &in)
+}
+
+func (p *Postgres) QueueReviewComments(ctx context.Context, pullRequestID string, t Task, comments []ReviewComment, startAfter time.Time) (Task, int, error) {
+	pr, err := p.GetPullRequest(ctx, pullRequestID)
+	if err != nil {
+		return Task{}, 0, err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Task{}, 0, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	// One at a time per pull request, or two events could each start a task.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM pull_requests WHERE id = $1 FOR UPDATE`, pr.ID); err != nil {
+		return Task{}, 0, err
+	}
+	var fresh []ReviewComment
+	for _, c := range comments {
+		tag, err := tx.Exec(ctx, `INSERT INTO review_comments (pull_request_id, comment_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, pr.ID, c.ID)
+		if err != nil {
+			return Task{}, 0, err
+		}
+		if tag.RowsAffected() == 1 {
+			fresh = append(fresh, c)
+		}
+	}
+	if len(fresh) == 0 {
+		return Task{}, 0, nil
+	}
+	startAfter = startAfter.UTC().Truncate(time.Microsecond)
+	// Locking the task keeps ClaimTask from starting it meanwhile.
+	var id, data string
+	err = tx.QueryRow(ctx, `SELECT id::text, revise_input::text FROM tasks WHERE pull_request_id = $1 AND status = 'queued' AND source = $2 AND created_by = $3
+			AND json_array_length(revise_input->'comments') + $4 <= $5
+		ORDER BY created_at, id LIMIT 1 FOR UPDATE`, pr.ID, SourceReview, t.CreatedBy, len(fresh), MaxTaskComments).Scan(&id, &data)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		t.Source = SourceReview
+		if t, err = p.insertRevise(ctx, tx, pr, t, ReviseInput{Comments: fresh}); err != nil {
+			return Task{}, 0, err
+		}
+		id = t.ID
+	case err != nil:
+		return Task{}, 0, err
+	default:
+		var in ReviseInput
+		if err := json.Unmarshal([]byte(data), &in); err != nil {
+			return Task{}, 0, err
+		}
+		in.Comments = append(in.Comments, fresh...)
+		out, err := json.Marshal(in.clean())
+		if err != nil {
+			return Task{}, 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE tasks SET revise_input = $2::json WHERE id = $1`, id, string(out)); err != nil {
+			return Task{}, 0, err
+		}
+	}
+	if t, err = scanTask(tx.QueryRow(ctx, `UPDATE tasks SET start_after = $2 WHERE id = $1 RETURNING `+taskCols, id, startAfter)); err != nil {
+		return Task{}, 0, err
+	}
+	return t, len(fresh), tx.Commit(ctx)
 }

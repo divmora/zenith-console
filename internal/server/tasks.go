@@ -445,6 +445,9 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, sess *store.
 	_ = s.Store.Audit(ctx, sess.Email, "task.cancel", t.ID, nil)
 	if s.Tasks != nil {
 		s.Tasks.SyncFinding(ctx, t)
+		if t.Status == store.TaskCancelled {
+			s.Tasks.CancelledQueued(t) // the runner never sees it
+		}
 		s.Tasks.Hub.Notify(t.ID)
 	}
 	writeJSON(w, http.StatusOK, t)

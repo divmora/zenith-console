@@ -26,6 +26,7 @@ type Memory struct {
 	sched    map[string]Schedule
 	findings map[string]*memFinding
 	pulls    map[string]*PullRequest
+	reviewed map[string]bool // pull request ID + " " + comment ID
 }
 
 // NewMemory returns an empty in-memory store.

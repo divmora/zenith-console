@@ -138,6 +138,14 @@ export default function ReposPage() {
                       >
                         Fix failing CI
                       </RepoOption>
+                      <RepoOption
+                        checked={r.all_review_comments}
+                        disabled={!admin}
+                        title="Every new review comment on the code of a pull request the console opened starts a task, from people with write access. When off, only comments that start with /zenith do."
+                        onChange={(v) => run(() => patch("/api/v1/repos/" + r.id, { all_review_comments: v }))}
+                      >
+                        Act on every review comment
+                      </RepoOption>
                     </TableCell>
                     {admin && (
                       <TableCell>
@@ -180,12 +188,16 @@ function RepoOption({ checked, disabled, title, onChange, children }: { checked:
 function WebhookHelp({ hosts }: { hosts: Host[] }) {
   return (
     <div className="space-y-3 rounded-md border bg-muted/40 p-3 text-sm">
-      <p className="font-medium">Start tasks from issues</p>
+      <p className="font-medium">Start tasks from issues and review comments</p>
       <p className="text-muted-foreground">
         Add the webhook below to each repository (or organisation / group), with the secret from the named variable. Then add
         the <code>{hosts[0].trigger_label ?? "zenith"}</code> label to an issue, or comment <code>/zenith what to do</code>{" "}
         (<code>/zenith plan …</code> to review a plan first, <code>/zenith sentinel</code> for a persona). Only people with
         write access can start a task. The console comments on the issue as the task goes.
+      </p>
+      <p className="text-muted-foreground">
+        On a pull request the console opened, a comment that starts with <code>/zenith</code> asks for a change there: Zenith
+        adds a commit and replies.
       </p>
       {hosts
         .filter((h) => h.webhook_url)
@@ -206,7 +218,7 @@ function WebhookHelp({ hosts }: { hosts: Host[] }) {
             <Input readOnly value={h.webhook_url} className="font-mono text-xs" onFocus={(e) => e.target.select()} />
             <p className="text-xs text-muted-foreground">
               {h.platform === "github"
-                ? "GitHub: content type application/json; events: Issues and Issue comments."
+                ? "GitHub: content type application/json; events: Issues, Issue comments and Pull request reviews."
                 : "GitLab: trigger on Issues events and Comments; put the secret in Secret token."}
             </p>
           </div>
