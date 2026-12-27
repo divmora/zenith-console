@@ -65,25 +65,42 @@ func (r *Runner) runSchedules(ctx context.Context) {
 		if s == nil {
 			return
 		}
-		if _, err := r.StartSchedule(ctx, *s, false); err != nil {
-			r.Log.Warn("scheduled task not started", "schedule", s.Name, "reason", err)
+		start := func() {
+			if _, err := r.StartSchedule(ctx, *s, false); err != nil {
+				r.Log.Warn("scheduled task not started", "schedule", s.Name, "reason", err)
+			}
 		}
+		if s.Kind != store.KindScan {
+			start()
+			continue
+		}
+		// It asks the code host first: don't keep the queue waiting.
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			start()
+		}()
 	}
 }
 
 // ErrStillRunning means the schedule's previous task hasn't finished.
 var ErrStillRunning = errors.New("the previous run has not finished")
 
+func (r *Runner) skipped(ctx context.Context, s store.Schedule, details map[string]any) {
+	_ = r.Store.Audit(ctx, "schedule:"+s.Name, "schedule.skipped", s.ID, details)
+	if r.Observer != nil {
+		r.Observer.ScheduleRun(false)
+	}
+}
+
 // StartSchedule creates the schedule's task. A run while the previous one
-// is still queued or running is skipped unless force (Run now).
+// is still queued or running is skipped unless force (Run now), and so is a
+// scan when nothing changed since the last one.
 func (r *Runner) StartSchedule(ctx context.Context, s store.Schedule, force bool) (store.Task, error) {
 	r.init()
 	if s.LastTaskID != "" && !force {
 		if prev, err := r.Store.GetTask(ctx, s.LastTaskID); err == nil && !store.Finished(prev.Status) {
-			_ = r.Store.Audit(ctx, "schedule:"+s.Name, "schedule.skipped", s.ID, map[string]any{"previous": prev.ID})
-			if r.Observer != nil {
-				r.Observer.ScheduleRun(false)
-			}
+			r.skipped(ctx, s, map[string]any{"previous": prev.ID})
 			return store.Task{}, ErrStillRunning
 		}
 	}
@@ -91,18 +108,34 @@ func (r *Runner) StartSchedule(ctx context.Context, s store.Schedule, force bool
 	if err != nil {
 		return store.Task{}, fmt.Errorf("repository: %w", err)
 	}
-	t, err := r.Store.CreateTask(ctx, store.Task{
+	t := store.Task{
 		RepoID: repo.ID, HostID: repo.HostID, RepoPath: repo.Path, BaseBranch: repo.DefaultBranch,
 		Prompt: s.Prompt, Persona: s.Persona, Model: s.Model, ApprovePlan: s.ApprovePlan,
 		CreatedBy: "schedule:" + s.Name, Source: store.SourceSchedule,
-	})
-	if err != nil {
-		return store.Task{}, err
 	}
-	if err := r.Store.SetScheduleTask(ctx, s.ID, t.ID); err != nil {
-		r.Log.Warn("record schedule task", "error", err)
+	details := map[string]any{"schedule": s.ID, "repo": repo.Path}
+	if s.Kind == store.KindScan {
+		next, err := r.nextArea(ctx, s, repo, force)
+		if err != nil {
+			if errors.Is(err, ErrUnchanged) {
+				r.skipped(ctx, s, map[string]any{"reason": err.Error()})
+			}
+			return store.Task{}, err
+		}
+		t.Kind, t.Persona, t.Prompt, t.MaxTokens = store.KindScan, next.Persona, scanPrompt(next.Area, s.Prompt), s.MaxTokens
+		if t, err = r.Store.StartAreaScan(ctx, next, t); err != nil {
+			return store.Task{}, err
+		}
+		details["kind"], details["persona"], details["area"] = t.Kind, next.Persona, next.Area
+	} else {
+		if t, err = r.Store.CreateTask(ctx, t); err != nil {
+			return store.Task{}, err
+		}
+		if err := r.Store.SetScheduleTask(ctx, s.ID, t.ID); err != nil {
+			r.Log.Warn("record schedule task", "error", err)
+		}
 	}
-	_ = r.Store.Audit(ctx, "schedule:"+s.Name, "task.create", t.ID, map[string]any{"schedule": s.ID, "repo": repo.Path})
+	_ = r.Store.Audit(ctx, "schedule:"+s.Name, "task.create", t.ID, details)
 	if r.Observer != nil {
 		r.Observer.ScheduleRun(true)
 	}

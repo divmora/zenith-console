@@ -124,3 +124,29 @@ func TestPullRequest(t *testing.T) {
 		t.Error("an answer without a state counts as open")
 	}
 }
+
+func TestLastCommit(t *testing.T) {
+	for _, c := range []struct{ platform, area, uri, body, want string }{
+		{"github", "", "/repos/acme/api/commits?per_page=1&sha=release%2F1", `[{"sha":"abc"}]`, "abc"},
+		{"github", "src/a b", "/repos/acme/api/commits?path=src%2Fa+b&per_page=1&sha=release%2F1", `[{"sha":"abc"}]`, "abc"},
+		{"github", "gone", "/repos/acme/api/commits?path=gone&per_page=1&sha=release%2F1", `[]`, ""},
+		{"gitlab", "src", "/projects/acme%2Fapi/repository/commits?path=src&per_page=1&ref_name=release%2F1", `[{"id":"def"}]`, "def"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.RequestURI != c.uri {
+				t.Errorf("asked %s, want %s", r.RequestURI, c.uri)
+			}
+			_, _ = w.Write([]byte(c.body))
+		}))
+		got, err := New().LastCommit(context.Background(), "tok", store.Host{Platform: c.platform, APIURL: srv.URL}, "acme/api", "release/1", c.area)
+		srv.Close()
+		if err != nil || got != c.want {
+			t.Errorf("%s %q = %q, %v", c.platform, c.area, got, err)
+		}
+	}
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	if _, err := New().LastCommit(context.Background(), "tok", store.Host{Platform: "github", APIURL: srv.URL}, "acme/api", "main", ""); err == nil {
+		t.Error("a missing repository looks like an empty one")
+	}
+}

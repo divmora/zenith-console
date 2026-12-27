@@ -86,6 +86,10 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
 - **Schedules** (`schedules` feature): cron in UTC via robfig/cron (five fields or descriptors, at most hourly);
   `ClaimDueSchedule` moves the next run inside a `FOR UPDATE SKIP LOCKED` transaction, so instances never double-run;
   a run is skipped while the previous task is unfinished.
+- **Scan schedules** (`Schedule.Kind` = `scan`): one persona on one area per run, the one started longest ago
+  (`Runner.nextArea`). `schedule_scans` has each pair's last scan. An area is left out only when that scan `covered` it
+  and `scanState` (last commit on the path, model, instructions) is the same; when in doubt, scan. The commit is read before
+  the clone, so a push in between leads to one scan too many, never one too few.
 - **Findings:** one row per repository and zenith fingerprint. A scan (`Task.Kind` = `scan`) gets every finding that isn't
   fixed as `--known`, and its findings are read from the events, so a stopped scan keeps them. A finding is fixed only by
   its pull request's merge, never by its task's end: `SyncFindings` follows the tasks (call `Runner.SyncFinding` after

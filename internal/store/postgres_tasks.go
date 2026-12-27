@@ -167,10 +167,10 @@ func (p *Postgres) insertTask(ctx context.Context, db interface {
 }, t Task) (Task, error) {
 	t.ID, t.CreatedAt, t.Status = uuid.NewString(), p.ts(), TaskQueued
 	_, err := db.Exec(ctx, `INSERT INTO tasks (id, repo_id, host_id, repo_path, base_branch, prompt, persona, model, status, created_by, created_at, approve_plan,
-		source, issue_number, issue_url, project_id, kind, finding_id)
-		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULLIF($18, '')::uuid)`,
+		source, issue_number, issue_url, project_id, kind, finding_id, max_tokens)
+		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULLIF($18, '')::uuid, $19)`,
 		t.ID, t.RepoID, t.HostID, t.RepoPath, t.BaseBranch, t.Prompt, t.Persona, t.Model, t.Status, t.CreatedBy, t.CreatedAt, t.ApprovePlan,
-		t.Source, t.IssueNumber, t.IssueURL, t.ProjectID, t.Kind, t.FindingID)
+		t.Source, t.IssueNumber, t.IssueURL, t.ProjectID, t.Kind, t.FindingID, t.MaxTokens)
 	if err != nil {
 		return Task{}, fmt.Errorf("store: create task: %w", err)
 	}
@@ -183,7 +183,7 @@ const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text,
 	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
 	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at,
 	source, issue_number, issue_url, project_id, kind, COALESCE(finding_id::text, ''), COALESCE(pull_request_id::text, ''), start_after,
-	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd`
+	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd, max_tokens`
 
 func scanTask(row pgx.Row) (Task, error) {
 	var t Task
@@ -194,7 +194,7 @@ func scanTask(row pgx.Row) (Task, error) {
 		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
 		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt,
 		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID, &t.Kind, &t.FindingID, &t.PullRequestID, &t.StartAfter,
-		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD)
+		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD, &t.MaxTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}

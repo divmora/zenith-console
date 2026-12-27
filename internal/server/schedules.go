@@ -2,9 +2,14 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"path"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/divmora/zenith-console/internal/auth"
 	"github.com/divmora/zenith-console/internal/ee/license"
@@ -34,43 +39,157 @@ func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request, _ *store.
 		s.serverError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"schedules": list, "licensed": s.License.Has(license.Schedules)})
+	scans, err := s.Store.ListAreaScans(r.Context(), "")
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	type view struct {
+		store.Schedule
+		// Scans has every persona and area of a scan schedule, in its order.
+		Scans []store.AreaScan `json:"scans,omitempty"`
+	}
+	out := make([]view, 0, len(list))
+	for _, sc := range list {
+		v := view{Schedule: sc}
+		if sc.Kind == store.KindScan {
+			v.Scans = tasks.Areas(sc, scans)
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedules": out, "licensed": s.License.Has(license.Schedules)})
+}
+
+// Limits of a scan schedule.
+const (
+	maxScanPersonas   = 20
+	maxScanAreas      = 50
+	maxAreaChars      = 200
+	minScanTokens     = 10_000
+	defaultScanTokens = 1_000_000
+)
+
+type scheduleInput struct {
+	Name        string   `json:"name"`
+	RepoID      string   `json:"repo_id"`
+	Cron        string   `json:"cron"`
+	Kind        string   `json:"kind"`
+	Task        string   `json:"task"`
+	Persona     string   `json:"persona"`
+	Personas    []string `json:"personas"`
+	Areas       []string `json:"areas"`
+	MaxTokens   int64    `json:"max_tokens"`
+	Model       string   `json:"model"`
+	ApprovePlan bool     `json:"approve_plan"`
+	Enabled     *bool    `json:"enabled"`
+}
+
+// clean tidies the input and says what is wrong with it. The model and the
+// cron expression are checked apart.
+func (in *scheduleInput) clean() error {
+	in.Name, in.Task, in.Cron = strings.TrimSpace(in.Name), strings.TrimSpace(in.Task), strings.TrimSpace(in.Cron)
+	switch {
+	case in.Name == "" || len(in.Name) > 80 || strings.ContainsAny(in.Name, "\r\n"):
+		return errors.New("name must be one line of 1 to 80 characters")
+	case len(in.Task) > maxTaskChars:
+		return errors.New("the task is too long")
+	case in.Kind == store.KindScan:
+		return in.cleanScan()
+	case in.Kind != "":
+		return errors.New("kind must be scan, or left out")
+	case len(in.Personas) > 0 || len(in.Areas) > 0 || in.MaxTokens != 0:
+		return errors.New("personas, areas and max_tokens are for schedules of kind scan")
+	case in.Task == "" && in.Persona == "":
+		return errors.New("describe the task, or pick a persona to run its default task")
+	case in.Persona != "" && !personaRE.MatchString(in.Persona):
+		return errors.New("persona must be a persona name such as sentinel")
+	}
+	return nil
+}
+
+func (in *scheduleInput) cleanScan() error {
+	switch {
+	case in.ApprovePlan:
+		return errors.New("a scan changes nothing, so it has no plan to review: leave out approve_plan")
+	case in.Persona != "":
+		return errors.New("a scan schedule takes a list: use personas instead of persona")
+	case in.MaxTokens != 0 && in.MaxTokens < minScanTokens:
+		return fmt.Errorf("max_tokens must be at least %d", minScanTokens)
+	}
+	if in.MaxTokens == 0 {
+		in.MaxTokens = defaultScanTokens
+	}
+	var personas, areas []string
+	for _, p := range in.Personas {
+		if !personaRE.MatchString(p) {
+			return errors.New("personas must be persona names such as sentinel")
+		}
+		if !slices.Contains(personas, p) {
+			personas = append(personas, p)
+		}
+	}
+	for _, a := range in.Areas {
+		if a = strings.TrimSpace(a); a == "" {
+			continue
+		}
+		clean, err := cleanArea(a)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(areas, clean) {
+			areas = append(areas, clean)
+		}
+	}
+	if len(personas) > maxScanPersonas || len(areas) > maxScanAreas {
+		return fmt.Errorf("a schedule takes at most %d personas and %d areas", maxScanPersonas, maxScanAreas)
+	}
+	in.Personas, in.Areas = personas, areas
+	return nil
+}
+
+// cleanArea checks a path in a repository, such as internal/api.
+func cleanArea(a string) (string, error) {
+	p := path.Clean(a)
+	if len(a) > maxAreaChars || !utf8.ValidString(a) || strings.ContainsFunc(a, unicode.IsControl) || strings.ContainsAny(a, "*\\") ||
+		path.IsAbs(p) || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "", fmt.Errorf("%.80q is not a folder or file of the repository: use a path such as internal/api, without wildcards (no areas at all = the whole repository)", a)
+	}
+	return p, nil
 }
 
 func (s *Server) saveSchedule(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	if !s.needSchedules(w) {
 		return
 	}
-	var in struct {
-		Name        string `json:"name"`
-		RepoID      string `json:"repo_id"`
-		Cron        string `json:"cron"`
-		Task        string `json:"task"`
-		Persona     string `json:"persona"`
-		Model       string `json:"model"`
-		ApprovePlan bool   `json:"approve_plan"`
-		Enabled     *bool  `json:"enabled"`
-	}
+	var in scheduleInput
 	if !decode(w, r, &in) {
 		return
 	}
 	ctx := r.Context()
-	in.Name, in.Task, in.Cron = strings.TrimSpace(in.Name), strings.TrimSpace(in.Task), strings.TrimSpace(in.Cron)
-	enabled := in.Enabled == nil || *in.Enabled
-	switch {
-	case in.Name == "" || len(in.Name) > 80 || strings.ContainsAny(in.Name, "\r\n"):
-		badRequest(w, "name must be one line of 1 to 80 characters")
-		return
-	case in.Task == "" && in.Persona == "":
-		badRequest(w, "describe the task, or pick a persona to run its default task")
-		return
-	case len(in.Task) > maxTaskChars:
-		badRequest(w, "the task is too long")
-		return
-	case in.Persona != "" && !personaRE.MatchString(in.Persona):
-		badRequest(w, "persona must be a persona name such as sentinel")
+	id := r.PathValue("id")
+	var old store.Schedule
+	if id != "" {
+		var err error
+		old, err = s.Store.GetSchedule(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			notFound(w, "schedule")
+			return
+		}
+		if err != nil {
+			s.serverError(w, err)
+			return
+		}
+		if in.Kind != "" && in.Kind != old.Kind {
+			badRequest(w, "a schedule's kind can't change: add another schedule")
+			return
+		}
+		in.Kind = old.Kind
+	}
+	if err := in.clean(); err != nil {
+		badRequest(w, err.Error())
 		return
 	}
+	enabled := in.Enabled == nil || *in.Enabled
 	if in.Model != "" {
 		if _, err := s.Store.GetModelProfile(ctx, in.Model); err != nil {
 			badRequest(w, "no model "+in.Model)
@@ -83,21 +202,12 @@ func (s *Server) saveSchedule(w http.ResponseWriter, r *http.Request, sess *stor
 		return
 	}
 	sc := store.Schedule{Name: in.Name, Cron: in.Cron, Prompt: in.Task, Persona: in.Persona, Model: in.Model,
-		ApprovePlan: in.ApprovePlan, Enabled: enabled, CreatedBy: sess.Email}
+		Kind: in.Kind, Personas: in.Personas, Areas: in.Areas, MaxTokens: in.MaxTokens, ApprovePlan: in.ApprovePlan, Enabled: enabled, CreatedBy: sess.Email}
 	if enabled {
 		sc.NextRunAt = &next
 	}
 	action := "schedule.create"
-	if id := r.PathValue("id"); id != "" {
-		old, err := s.Store.GetSchedule(ctx, id)
-		if errors.Is(err, store.ErrNotFound) {
-			notFound(w, "schedule")
-			return
-		}
-		if err != nil {
-			s.serverError(w, err)
-			return
-		}
+	if id != "" {
 		sc.ID, sc.RepoID, action = old.ID, old.RepoID, "schedule.update"
 		sc, err = s.Store.UpdateSchedule(ctx, sc)
 		if err != nil {
@@ -116,7 +226,7 @@ func (s *Server) saveSchedule(w http.ResponseWriter, r *http.Request, sess *stor
 			return
 		}
 	}
-	_ = s.Store.Audit(ctx, sess.Email, action, sc.ID, map[string]any{"name": sc.Name, "cron": sc.Cron, "enabled": sc.Enabled})
+	_ = s.Store.Audit(ctx, sess.Email, action, sc.ID, map[string]any{"name": sc.Name, "cron": sc.Cron, "enabled": sc.Enabled, "kind": sc.Kind})
 	status := http.StatusOK
 	if action == "schedule.create" {
 		status = http.StatusCreated
@@ -156,6 +266,10 @@ func (s *Server) runSchedule(w http.ResponseWriter, r *http.Request, sess *store
 		return
 	}
 	t, err := s.Tasks.StartSchedule(ctx, sc, true)
+	if errors.Is(err, tasks.ErrNoArea) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		s.serverError(w, err)
 		return

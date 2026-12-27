@@ -135,6 +135,38 @@ func (c *Client) Comment(ctx context.Context, token string, i Issue, body string
 		token, map[string]string{"body": body}, nil)
 }
 
+// LastCommit is the newest commit on branch that changed path ("" = any
+// file), or "" when the branch never had that path.
+func (c *Client) LastCommit(ctx context.Context, token string, h store.Host, repoPath, branch, path string) (string, error) {
+	base, err := repoAPI(h, repoPath)
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{"per_page": {"1"}}
+	if path != "" {
+		q.Set("path", path)
+	}
+	u := base + "/commits?"
+	if h.Platform == store.PlatformGitLab {
+		q.Set("ref_name", branch)
+		u = base + "/repository/commits?"
+	} else {
+		q.Set("sha", branch)
+	}
+	var list []struct {
+		SHA string `json:"sha"` // GitHub
+		ID  string `json:"id"`  // GitLab
+	}
+	if err := c.do(ctx, "GET", u+q.Encode(), token, nil, &list); err != nil || len(list) == 0 {
+		return "", err
+	}
+	sha := cmp.Or(list[0].SHA, list[0].ID)
+	if sha == "" {
+		return "", errors.New("hosts: the answer names no commit")
+	}
+	return sha, nil
+}
+
 // GitLab access levels.
 const GitLabDeveloper = 30
 

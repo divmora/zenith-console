@@ -335,7 +335,12 @@ export interface Schedule {
   repo_id: string;
   cron: string;
   task?: string;
+  kind?: "scan";
   persona?: string;
+  personas?: string[]; // these three are for scans
+  areas?: string[];
+  max_tokens?: number;
+  scans?: AreaScan[];
   model?: string;
   approve_plan?: boolean;
   enabled: boolean;
@@ -343,6 +348,20 @@ export interface Schedule {
   last_run_at?: string;
   last_task_id?: string;
   created_by: string;
+}
+
+// AreaScan is the last scan of one area as one persona by a schedule.
+export interface AreaScan {
+  persona: string; // "" = problems of every kind
+  area: string; // "" = the whole repository
+  task_id?: string;
+  covered: boolean;
+  status?: TaskStatus;
+  found: number;
+  started_at?: string;
+  scanned_at?: string;
+  checked_at?: string;
+  missing?: boolean;
 }
 
 export interface AuditEntry {

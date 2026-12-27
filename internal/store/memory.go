@@ -24,6 +24,7 @@ type Memory struct {
 	delivery map[string]time.Time
 	profiles map[string]ModelProfile
 	sched    map[string]Schedule
+	scans    map[areaKey]AreaScan
 	findings map[string]*memFinding
 	pulls    map[string]*PullRequest
 	// ciChecked is when each pull request's CI was last checked.

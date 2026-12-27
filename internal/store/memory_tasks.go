@@ -141,7 +141,7 @@ func (m *Memory) DeleteRepo(_ context.Context, id string) error {
 	delete(m.repos, id)
 	for sid, sc := range m.sched {
 		if sc.RepoID == id {
-			delete(m.sched, sid)
+			m.deleteSchedule(sid)
 		}
 	}
 	for fid, f := range m.findings {
