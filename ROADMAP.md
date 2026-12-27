@@ -33,7 +33,8 @@ Milestones from [docs/DESIGN.md](docs/DESIGN.md#7-milestones). Remove items once
 - [x] **Egress allowlist** (paid): sandboxes reach only the listed hosts, through a proxy next to each, with Docker and
   Kubernetes.
 - [x] **Findings**: manual scans (`zenith scan`), a findings list per repository, start work and dismiss, fixed when the
-  pull request is merged. Scheduled scans come next (paid, with schedules).
+  pull request is merged. Scheduled scans (paid, with schedules) go through personas and areas in
+  turn, with a token limit each, and leave out areas without a change.
 - [x] **Fixing failing CI** on the console's own pull requests, an option per repository: `zenith revise` with the failed
   jobs' logs, at most two attempts.
 - [ ] **Later**: a model proxy (pass-through per provider, Bedrock re-signed) so model keys never enter sandboxes.

@@ -198,6 +198,21 @@ With the `schedules` feature, admins add schedules on the **Schedules** page: a 
 review). A run is skipped while the schedule's previous task is still queued or running; **Run now** starts one at
 once. Schedules wait while the licence lacks the feature and run again when it has it.
 
+A schedule can **scan for problems** instead of running a task, to keep the [Findings](#findings) page up to date:
+
+- It takes a list of personas and a list of areas (folders or files). Each run scans one area as one persona, the pair
+  that has waited longest, so a large repository is covered over time. Without personas it looks for problems of every
+  kind; without areas, in the whole repository. Code outside the listed areas is not scanned.
+- Before a scan, the console asks the code host for the last commit that changed the area. An area without a change
+  since its last scan is left out, and when that is all of them the run is skipped. **Run now** scans even then.
+  A changed model or instruction counts as a change.
+- Each scan has a token limit (1,000,000 unless you change it). One that reaches it keeps what it found so far. The area
+  gets another turn even without a change, unless the scan found nothing.
+- The Schedules page shows for each area when it was last scanned and what came out.
+
+Through the API: `POST /api/v1/schedules` with `"kind": "scan"`, `personas`, `areas` and `max_tokens`;
+`GET /api/v1/schedules` lists the areas with their last scan under `scans`.
+
 The audit log records every sign-in and change; with the `audit` feature admins read it on the **Audit** page.
 
 ### From issues

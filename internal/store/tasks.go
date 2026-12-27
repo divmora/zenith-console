@@ -85,6 +85,8 @@ type Task struct {
 	Model   string `json:"model,omitempty"`
 	// ApprovePlan: the agent proposes a plan first and waits for approval.
 	ApprovePlan bool `json:"approve_plan,omitempty"`
+	// MaxTokens is the most tokens the task may use (0 = zenith's default).
+	MaxTokens int64 `json:"max_tokens,omitempty"`
 	// FindingID is the finding the task was started from.
 	FindingID string `json:"finding_id,omitempty"`
 	// PullRequestID is the pull request a revise task works on.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -475,6 +476,97 @@ func TestStatsContract(t *testing.T) {
 			counts, err := s.CountTasks(ctx)
 			if err != nil || counts[TaskQueued] != 1 || counts[TaskDone] != 1 || counts[TaskError] != 1 {
 				t.Errorf("CountTasks = %v, %v", counts, err)
+			}
+		})
+	}
+}
+
+func TestAreaScanContract(t *testing.T) {
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, setClock := open(t)
+			base := time.Date(2026, 12, 27, 1, 0, 0, 0, time.UTC)
+			setClock(base)
+			h, _ := s.CreateHost(ctx, Host{Platform: PlatformGitHub, Name: "GH", BaseURL: "https://github.com", TokenEnv: "T"})
+			r, _ := s.CreateRepo(ctx, Repo{HostID: h.ID, Path: "acme/api", DefaultBranch: "main"})
+			sc, err := s.CreateSchedule(ctx, Schedule{Name: "scan", RepoID: r.ID, Cron: "@daily", Kind: KindScan, Personas: []string{"sentinel"}, Areas: []string{"a", "b"}, MaxTokens: 5000})
+			if err != nil || sc.Kind != KindScan || !slices.Equal(sc.Personas, []string{"sentinel"}) || !slices.Equal(sc.Areas, []string{"a", "b"}) || sc.MaxTokens != 5000 {
+				t.Fatalf("CreateSchedule = %+v, %v", sc, err)
+			}
+			other, err := s.CreateSchedule(ctx, Schedule{Name: "other", RepoID: r.ID, Cron: "@daily", Kind: KindScan})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sc.Personas, sc.Areas, sc.MaxTokens = nil, []string{"a"}, 6000
+			if u, err := s.UpdateSchedule(ctx, sc); err != nil || len(u.Personas) != 0 || len(u.Areas) != 1 || u.MaxTokens != 6000 || u.Kind != KindScan {
+				t.Errorf("UpdateSchedule = %+v, %v", u, err)
+			}
+
+			task := Task{RepoID: r.ID, HostID: h.ID, RepoPath: r.Path, BaseBranch: "main", Kind: KindScan, MaxTokens: 6000, CreatedBy: "schedule:scan", Source: SourceSchedule}
+			a := AreaScan{ScheduleID: sc.ID, Area: "a", State: "one"}
+			only := func() AreaScan {
+				t.Helper()
+				l, err := s.ListAreaScans(ctx, sc.ID)
+				if err != nil || len(l) != 1 {
+					t.Fatalf("ListAreaScans = %+v, %v", l, err)
+				}
+				return l[0]
+			}
+			if err := s.SkipArea(ctx, AreaScan{ScheduleID: sc.ID, Area: "a", Missing: true}); err != nil {
+				t.Fatal(err)
+			}
+			if got := only(); !got.Missing || got.CheckedAt == nil || !got.CheckedAt.Equal(base) || got.StartedAt != nil || got.TaskID != "" {
+				t.Errorf("a missing area = %+v", got)
+			}
+			tk, err := s.StartAreaScan(ctx, a, task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetTask(ctx, tk.ID); got.MaxTokens != 6000 || got.Kind != KindScan {
+				t.Errorf("task = %+v", got)
+			}
+			if got, _ := s.GetSchedule(ctx, sc.ID); got.LastTaskID != tk.ID {
+				t.Errorf("LastTaskID = %q", got.LastTaskID)
+			}
+			if got := only(); got.TaskID != tk.ID || got.State != "one" || got.Status != TaskQueued || got.Missing || got.CheckedAt != nil || got.StartedAt == nil || got.ScannedAt != nil {
+				t.Errorf("started = %+v", got)
+			}
+			done := base.Add(time.Hour)
+			setClock(done)
+			_ = s.FinishTask(ctx, tk.ID, Finish{Status: TaskDone})
+			if err := s.FinishAreaScan(ctx, tk.ID, TaskDone, 3, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := only(); got.Status != TaskDone || got.Found != 3 || !got.Covered || got.ScannedAt == nil || !got.ScannedAt.Equal(done) {
+				t.Errorf("finished = %+v", got)
+			}
+			// A later scan that fails keeps when the area was last scanned.
+			setClock(done.Add(time.Hour))
+			second, _ := s.StartAreaScan(ctx, a, task)
+			_ = s.FinishAreaScan(ctx, tk.ID, TaskDone, 9, true) // the first scan: too late
+			_ = s.FinishTask(ctx, second.ID, Finish{Status: TaskError})
+			_ = s.FinishAreaScan(ctx, second.ID, TaskError, 0, false)
+			if _, err := s.DeleteTasksBefore(ctx, done.Add(48*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if got := only(); got.Covered || got.Found != 0 || got.Status != TaskError || got.ScannedAt == nil || !got.ScannedAt.Equal(done) {
+				t.Errorf("after a failed scan and retention = %+v", got)
+			}
+
+			if _, err := s.StartAreaScan(ctx, AreaScan{ScheduleID: "6f1c2e7a-0000-4000-8000-000000000000"}, task); !errors.Is(err, ErrNotFound) {
+				t.Errorf("scan of a missing schedule: %v", err)
+			}
+			if l, _ := s.ListTasks(ctx, 10, 0); len(l) != 0 {
+				t.Errorf("%d tasks were left behind", len(l))
+			}
+			_ = s.SkipArea(ctx, AreaScan{ScheduleID: other.ID, Area: "a"})
+			if l, _ := s.ListAreaScans(ctx, ""); len(l) != 2 {
+				t.Errorf("all schedules' scans = %+v", l)
+			}
+			_ = s.DeleteSchedule(ctx, sc.ID)
+			if l, _ := s.ListAreaScans(ctx, ""); len(l) != 1 || l[0].ScheduleID != other.ID {
+				t.Errorf("after removing the schedule = %+v", l)
 			}
 		})
 	}

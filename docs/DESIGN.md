@@ -74,7 +74,7 @@ A missing or expired key (after the grace period) turns paid features off; it ne
 | Free | Paid (Enterprise) |
 |---|---|
 | One code host connection | Multiple code hosts and bot identities |
-| UI, API and issue-label/comment triggers | Scheduled and recurring persona runs (for example Sentinel nightly) |
+| UI, API and issue-label/comment triggers | Scheduled and recurring persona runs (for example Sentinel nightly) and scans |
 | Plan approval, live view, publish | Kubernetes executor |
 | Docker executor, **one task at a time** | Parallel tasks, priorities, per-repository caps |
 | Model proxy | Per-team and per-repository token and cost budgets |

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Lock, Pencil, Play, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Lock, Pencil, Play, Trash2 } from "lucide-react";
 import { del, get, post, put } from "@/api";
 import { useMe } from "@/App";
 import { Empty, ErrorNote, Field, PageHeader, Select } from "@/components/common";
@@ -9,8 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { ago, when } from "@/format";
-import { PERSONAS, type ModelsList, type Repo, type Schedule, type Task } from "@/types";
+import { ago, tokens, when } from "@/format";
+import { PERSONAS, type AreaScan, type ModelsList, type Repo, type Schedule, type Task } from "@/types";
 
 export default function SchedulesPage() {
   const me = useMe();
@@ -20,6 +20,7 @@ export default function SchedulesPage() {
   const [repos, setRepos] = useState<Repo[]>([]);
   const [models, setModels] = useState<ModelsList | null>(null);
   const [editing, setEditing] = useState<Schedule | null>(null);
+  const [open, setOpen] = useState<string[]>([]); // schedules whose areas are shown
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<{ text: string; task: string } | null>(null);
   const load = useCallback(() => {
@@ -49,7 +50,7 @@ export default function SchedulesPage() {
 
   return (
     <>
-      <PageHeader title="Schedules" description="Tasks that start on their own: a persona every night, a dependency check every week. Times are cron expressions in UTC." />
+      <PageHeader title="Schedules" description="Tasks that start on their own: a persona every night, a scan of one part of the repository after another. Times are cron expressions in UTC." />
       {!licensed && (
         <div className="mb-4 flex items-start gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm">
           <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -83,10 +84,23 @@ export default function SchedulesPage() {
               </TableHeader>
               <TableBody>
                 {list.map((s) => (
-                  <TableRow key={s.id} className={s.enabled ? "" : "opacity-60"}>
+                  <Fragment key={s.id}>
+                  <TableRow className={s.enabled ? "" : "opacity-60"}>
                     <TableCell>
                       <span className="font-medium">{s.name}</span>
-                      <span className="block text-xs text-muted-foreground">{s.persona ? s.persona : "custom task"}{s.approve_plan && ", plan first"}</span>
+                      {s.kind === "scan" ? (
+                        <button
+                          type="button"
+                          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                          aria-expanded={open.includes(s.id)}
+                          onClick={() => setOpen(open.includes(s.id) ? open.filter((x) => x !== s.id) : [...open, s.id])}
+                        >
+                          {open.includes(s.id) ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
+                          scan, {progress(s.scans ?? [])}
+                        </button>
+                      ) : (
+                        <span className="block text-xs text-muted-foreground">{s.persona ? s.persona : "custom task"}{s.approve_plan && ", plan first"}</span>
+                      )}
                     </TableCell>
                     <TableCell className="font-mono text-xs">{repoPath(s.repo_id)}</TableCell>
                     <TableCell className="font-mono text-xs">{s.cron}</TableCell>
@@ -94,7 +108,7 @@ export default function SchedulesPage() {
                     <TableCell className="text-xs">
                       {s.last_task_id ? (
                         <Link to={"/tasks/" + s.last_task_id} className="text-primary hover:underline">
-                          {ago(s.last_run_at)}
+                          {ago(s.last_run_at) || "started by hand"}
                         </Link>
                       ) : (
                         <span className="text-muted-foreground">never</span>
@@ -132,6 +146,14 @@ export default function SchedulesPage() {
                       </TableCell>
                     )}
                   </TableRow>
+                  {s.kind === "scan" && open.includes(s.id) && (
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell colSpan={admin ? 6 : 5} className="whitespace-normal">
+                        <Areas scans={s.scans ?? []} limit={s.max_tokens} repoID={s.repo_id} />
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  </Fragment>
                 ))}
               </TableBody>
             </Table>
@@ -149,6 +171,79 @@ export default function SchedulesPage() {
         />
       )}
     </>
+  );
+}
+
+const personaTitle = (name: string) => (name ? (PERSONAS.find((p) => p.name === name)?.title ?? name) : "Problems of every kind");
+
+function progress(scans: AreaScan[]) {
+  const n = scans.filter((a) => a.scanned_at).length;
+  return scans.length === 1 ? (n ? "scanned" : "not scanned yet") : `${n} of ${scans.length} scanned`;
+}
+
+// What the last scan of an area came to.
+function outcome(a: AreaScan): string {
+  switch (a.status) {
+    case "queued":
+      return "waiting to start";
+    case "running":
+      return "scanning now";
+    case "done":
+    case "budget_exceeded": {
+      const found = a.found === 0 ? "nothing new" : a.found === 1 ? "1 finding" : a.found + " findings";
+      return a.status === "done" ? found : found + ", stopped at its limit";
+    }
+    case "cancelled":
+      return "last scan cancelled";
+    default:
+      return a.task_id ? "last scan failed" : "";
+  }
+}
+
+function Areas({ scans, limit, repoID }: { scans: AreaScan[]; limit?: number; repoID: string }) {
+  return (
+    <div className="space-y-2 pb-2">
+      <p className="text-xs text-muted-foreground">
+        Each run scans one line, the one that has waited longest, with at most {tokens(limit)} tokens. Areas without a change since their last scan are
+        left out.{" "}
+        <Link to={"/findings?repo_id=" + repoID} className="text-primary hover:underline">
+          Open the findings
+        </Link>
+      </p>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Area</TableHead>
+            <TableHead>Looks for</TableHead>
+            <TableHead>Last scanned</TableHead>
+            <TableHead>Result</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {scans.map((a) => (
+            <TableRow key={a.persona + " " + a.area}>
+              <TableCell className={a.area ? "font-mono text-xs" : "text-xs"}>{a.area || "Whole repository"}</TableCell>
+              <TableCell className="text-xs">{personaTitle(a.persona)}</TableCell>
+              <TableCell className="text-xs" title={when(a.scanned_at)}>
+                {a.scanned_at ? ago(a.scanned_at) : <span className="text-muted-foreground">never</span>}
+              </TableCell>
+              <TableCell className="text-xs">
+                {a.task_id && (
+                  <Link to={"/tasks/" + a.task_id} className="text-primary hover:underline">
+                    {outcome(a)}
+                  </Link>
+                )}
+                {a.checked_at && (
+                  <span className={a.missing ? "block text-warning" : "block text-muted-foreground"} title={when(a.checked_at)}>
+                    {a.missing ? "the branch has no such path" : "no change since"}, checked {ago(a.checked_at)}
+                  </span>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 
@@ -174,14 +269,20 @@ function ScheduleForm({
   const [name, setName] = useState(editing?.name ?? "");
   const [repoID, setRepoID] = useState(editing?.repo_id ?? repos[0].id);
   const [cron, setCron] = useState(editing?.cron ?? "0 2 * * *");
-  const [persona, setPersona] = useState(editing?.persona ?? "sentinel");
+  const [kind, setKind] = useState<string>(editing?.kind ?? "");
+  const scan = kind === "scan";
+  const [persona, setPersona] = useState(editing?.persona ?? (editing ? "" : "sentinel"));
+  const [personas, setPersonas] = useState<string[]>(editing?.personas ?? []);
+  const [areas, setAreas] = useState((editing?.areas ?? []).join("\n"));
+  const [maxTokens, setMaxTokens] = useState(String(editing?.max_tokens || 1_000_000));
   const [text, setText] = useState(editing?.task ?? "");
   const [model, setModel] = useState(editing?.model ?? "");
   const [plan, setPlan] = useState(editing?.approve_plan ?? false);
   const [enabled, setEnabled] = useState(editing?.enabled ?? true);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (await onSave({ name, repo_id: repoID, cron, persona, task: text, model, approve_plan: plan, enabled })) {
+    const what = scan ? { kind, personas, areas: areas.split("\n"), max_tokens: Number(maxTokens) } : { persona, approve_plan: plan };
+    if (await onSave({ name, repo_id: repoID, cron, task: text, model, enabled, ...what })) {
       onDone();
       if (!editing) setName("");
     }
@@ -226,18 +327,56 @@ function ScheduleForm({
           >
             <Input id="s-cron" value={cron} onChange={(e) => setCron(e.target.value)} required className="font-mono" />
           </Field>
-          <Field label="Persona" htmlFor="s-persona">
-            <Select id="s-persona" value={persona} onChange={(e) => setPersona(e.target.value)}>
-              <option value="">None</option>
-              {PERSONAS.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.title}
-                </option>
-              ))}
+          <Field label="Each run" htmlFor="s-kind" hint={scan ? "Only reads the code, and adds problems to the Findings page." : "Works on the code like a task you start yourself."}>
+            <Select id="s-kind" value={kind} onChange={(e) => setKind(e.target.value)} disabled={!!editing}>
+              <option value="">Runs a task</option>
+              <option value="scan">Scans for problems</option>
             </Select>
           </Field>
+          {scan ? (
+            <>
+              <fieldset className="space-y-1.5">
+                <legend className="text-sm font-medium">Look for</legend>
+                <div className="grid gap-1.5 text-sm">
+                  {PERSONAS.map((p) => (
+                    <label key={p.name} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-primary"
+                        checked={personas.includes(p.name)}
+                        onChange={(e) => setPersonas(PERSONAS.map((x) => x.name).filter((x) => (x === p.name ? e.target.checked : personas.includes(x))))}
+                      />
+                      {p.title}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">The runs take turns. None: problems of every kind.</p>
+              </fieldset>
+              <Field label="Areas" htmlFor="s-areas" hint="One folder or file per line. The runs go through them one at a time. Empty: the whole repository.">
+                <Textarea id="s-areas" value={areas} onChange={(e) => setAreas(e.target.value)} rows={7} className="font-mono" placeholder={"internal/api\nweb/src"} />
+              </Field>
+              <Field label="Token limit per scan" htmlFor="s-tokens" hint="A scan that reaches it stops and keeps what it found so far.">
+                <Input id="s-tokens" type="number" min={10000} step={1} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} required />
+              </Field>
+            </>
+          ) : (
+            <Field label="Persona" htmlFor="s-persona">
+              <Select id="s-persona" value={persona} onChange={(e) => setPersona(e.target.value)}>
+                <option value="">None</option>
+                {PERSONAS.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.title}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <div className="sm:col-span-2">
-            <Field label="Task" htmlFor="s-task" hint="With a persona, leave empty to run its default task.">
+            <Field
+              label={scan ? "Instructions (optional)" : "Task"}
+              htmlFor="s-task"
+              hint={scan ? "What else the scans should know, for example what to leave alone." : "With a persona, leave empty to run its default task."}
+            >
               <Textarea id="s-task" value={text} onChange={(e) => setText(e.target.value)} rows={3} />
             </Field>
           </div>
@@ -254,10 +393,12 @@ function ScheduleForm({
             </Field>
           )}
           <div className="flex flex-col justify-end gap-2 text-sm">
-            <label className="flex items-center gap-2">
-              <input type="checkbox" className="size-4 accent-primary" checked={plan} onChange={(e) => setPlan(e.target.checked)} />
-              Review the plan first
-            </label>
+            {!scan && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" className="size-4 accent-primary" checked={plan} onChange={(e) => setPlan(e.target.checked)} />
+                Review the plan first
+              </label>
+            )}
             <label className="flex items-center gap-2">
               <input type="checkbox" className="size-4 accent-primary" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
               Enabled

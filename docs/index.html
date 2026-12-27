@@ -98,7 +98,7 @@
       <div class="card"><div class="ic"><svg class="i"><use href="#i-box"/></svg></div><h3>A sandbox per task</h3><p>Docker on the free core, Kubernetes with a licence: no privileges, no capabilities, CPU, memory and disk limits, and secrets that never appear in a container spec.</p></div>
       <div class="card"><div class="ic"><svg class="i"><use href="#i-cpu"/></svg></div><h3>Your models, your keys</h3><p>Model profiles for any zenith provider (Bedrock, Anthropic, OpenAI, Gemini, gateways), a default and fallbacks. Keys stay in your environment, named, never stored.</p></div>
       <div class="card"><div class="ic"><svg class="i"><use href="#i-chart"/></svg></div><h3>Usage, cost and budgets</h3><p>Tokens and cost per task and repository. Daily token budgets stop a task before it starts over budget and cap the ones that run.</p></div>
-      <div class="card"><div class="ic"><svg class="i"><use href="#i-clock"/></svg></div><h3>Schedules</h3><p>Run a persona on a schedule: Sentinel every night, test gaps every Monday. A run is skipped while the last one is still going.</p></div>
+      <div class="card"><div class="ic"><svg class="i"><use href="#i-clock"/></svg></div><h3>Schedules</h3><p>Run a persona on a schedule: Sentinel every night, test gaps every Monday, or a scan of one area after another. A run is skipped while the last one is still going.</p></div>
       <div class="card"><div class="ic"><svg class="i"><use href="#i-shield"/></svg></div><h3>Built for teams</h3><p>OIDC single sign-on, admin, approver and member roles, an audit log, Prometheus metrics and a metrics page.</p></div>
     </div>
   </div>
@@ -147,7 +147,7 @@ DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose up -d
       <thead><tr><th>Free core</th><th>With a Divmora licence (Enterprise)</th></tr></thead>
       <tbody>
         <tr><td>One code host (GitHub or GitLab)</td><td>Multiple code hosts and bot identities</td></tr>
-        <tr><td>Tasks from the browser, the API and issues; scans and the findings list</td><td>Scheduled and recurring persona runs</td></tr>
+        <tr><td>Tasks from the browser, the API and issues; scans and the findings list</td><td>Scheduled and recurring persona runs and scans</td></tr>
         <tr><td>Plan review, live progress, pull requests</td><td>Kubernetes executor</td></tr>
         <tr><td>Docker sandboxes, one task at a time</td><td>Parallel tasks</td></tr>
         <tr><td>Model profiles, usage and cost</td><td>Daily token budgets</td></tr>

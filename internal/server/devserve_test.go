@@ -139,6 +139,22 @@ func TestDevServe(t *testing.T) {
 	weekly := time.Now().Add(100 * time.Hour)
 	_, _ = st.CreateSchedule(ctx, store.Schedule{Name: "Weekly test gaps", RepoID: web.ID, Cron: "0 6 * * MON", Persona: "probe", ApprovePlan: true, Enabled: false, NextRunAt: &weekly, CreatedBy: "asha@example.com"})
 
+	scans, _ := st.CreateSchedule(ctx, store.Schedule{Name: "Rolling scan", RepoID: api.ID, Cron: "0 */6 * * *", Kind: store.KindScan, Personas: []string{"sentinel", "bolt"},
+		Areas: []string{"internal/webhooks", "internal/store", "legacy"}, MaxTokens: 1_000_000, Enabled: true, NextRunAt: &nightly, CreatedBy: "asha@example.com"})
+	for i, status := range []string{store.TaskDone, store.TaskBudgetExceeded} {
+		st.SetClock(func() time.Time { return time.Now().Add(-time.Duration(20-6*i) * time.Hour) })
+		a := store.AreaScan{ScheduleID: scans.ID, Persona: "sentinel", Area: scans.Areas[i]}
+		tk, _ := st.StartAreaScan(ctx, a, store.Task{RepoID: api.ID, HostID: api.HostID, RepoPath: api.Path, BaseBranch: "main", Kind: store.KindScan, Persona: "sentinel",
+			Prompt: "Scan only " + a.Area, MaxTokens: scans.MaxTokens, CreatedBy: "schedule:" + scans.Name, Source: store.SourceSchedule})
+		_ = st.FinishTask(ctx, tk.ID, store.Finish{Status: status})
+		_ = st.FinishAreaScan(ctx, tk.ID, status, 2*i, i == 0)
+		st.SetClock(time.Now)
+		if i == 0 {
+			_ = st.SkipArea(ctx, a)
+		}
+	}
+	_ = st.SkipArea(ctx, store.AreaScan{ScheduleID: scans.ID, Persona: "sentinel", Area: "legacy", Missing: true})
+
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatal(err)

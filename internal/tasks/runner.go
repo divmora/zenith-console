@@ -266,7 +266,17 @@ type eventHead struct {
 
 func (r *Runner) runTask(parent context.Context, t store.Task) {
 	log := r.Log.With("task", t.ID, "repo", t.RepoPath)
+	// A scan's findings are read from the events, so those from before a
+	// cancel or a timeout are kept too.
+	var found []protocol.Finding
+	fullLimit := false // a scan had all of its own token limit
 	finish := func(f store.Finish) {
+		if t.Kind == store.KindScan && t.Source == store.SourceSchedule {
+			// First, so whoever sees the task end can start the next scan.
+			if err := r.Store.FinishAreaScan(context.WithoutCancel(parent), t.ID, f.Status, len(found), covered(f.Status, len(found), fullLimit)); err != nil {
+				log.Error("record what was scanned", "error", err)
+			}
+		}
 		if err := r.Store.FinishTask(context.WithoutCancel(parent), t.ID, f); err != nil {
 			log.Error("record task outcome", "error", err)
 		}
@@ -346,6 +356,9 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		fail("%s", why)
 		return
 	}
+	if t.MaxTokens > 0 && (maxTokens == 0 || t.MaxTokens <= maxTokens) {
+		maxTokens, fullLimit = t.MaxTokens, true
+	}
 
 	ctx, cancel := context.WithTimeout(parent, r.Cfg.TaskTimeout)
 	defer cancel()
@@ -415,9 +428,6 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	}
 
 	var result json.RawMessage
-	// A scan's findings are read from the events, so those from before a
-	// cancel or a timeout are kept too.
-	var found []protocol.Finding
 	var scannedSHA string
 	env := r.passEnv()
 	for k, v := range model.Env {
@@ -743,7 +753,7 @@ func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64
 	command := "run"
 	if t.Kind == store.KindScan {
 		command = "scan"
-		common = append(common, "--known", knownPath)
+		common = append(common, "--known", knownPath, "--max-findings", strconv.Itoa(maxScanFindings))
 	}
 	if t.Kind == store.KindRevise {
 		command = "revise" // runTask adds the branch and the files
