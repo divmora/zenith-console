@@ -56,6 +56,11 @@ must_fail "have their own keys under secret" "${min[@]}" --set secret.extra.ZENI
 must_fail "the chart sets this variable itself" "${min[@]}" --set console.env.ZENITH_CONSOLE_EXECUTOR=docker
 must_fail "/metrics is off without a token" "${min[@]}" --set serviceMonitor.enabled=true
 must_fail "sandboxes.createNamespace needs" "${min[@]}" --set sandboxes.createNamespace=true
+must_fail "smtp.address is required" "${min[@]}" --set smtp.from=zenith@example.com
+must_fail "smtp.from is required" "${min[@]}" --set smtp.address=smtp.example.com:587
+must_fail "go together" "${min[@]}" --set smtp.address=smtp.example.com:587 --set smtp.from=zenith@example.com --set smtp.username=u
+must_fail "in the clear" "${min[@]}" --set smtp.address=smtp.example.com:587 --set smtp.from=zenith@example.com --set smtp.username=u --set secret.smtpPassword=p --set smtp.tls=none
+must_fail "/smtp/address" "${min[@]}" --set smtp.address=smtp.example.com
 must_fail "/secret/secret" "${min[@]}" --set secret.secret=short
 must_fail "/sandboxes/passEnv" "${min[@]}" --set "sandboxes.passEnv={ZENITH_CONSOLE_SECRET}"
 must_fail "sandboxes.egressAllow needs" "${min[@]}" --set "sandboxes.egressAllow={github.com}" --set sandboxes.networkPolicy.enabled=false
@@ -73,6 +78,10 @@ hasnt min 'kind: Namespace'
 hasnt min 'ZENITH_CONSOLE_ZENITH_IMAGE'
 hasnt min 'ZENITH_CONSOLE_KUBE_TOLERATIONS'
 hasnt min 'ZENITH_CONSOLE_KUBE_CACHE_CLAIM'
+hasnt min 'ZENITH_CONSOLE_SMTP'
+render --set smtp.address=smtp.example.com:587 --set smtp.from=zenith@example.com --set smtp.username=u --set secret.smtpPassword=p > "$OUT/smtp.yaml"
+has smtp 'value: "smtp.example.com:587"'
+has smtp 'ZENITH_CONSOLE_SMTP_PASSWORD: "p"'
 render --set sandboxes.cache.existingClaim=setup-cache --show-only templates/deployment.yaml > "$OUT/cache.yaml"
 has cache 'value: "setup-cache"'
 # Tolerations reach the console as JSON, numbers included.

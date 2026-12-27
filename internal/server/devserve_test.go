@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/mail"
 	"os"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ import (
 	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/executor/executortest"
 	"github.com/divmora/zenith-console/internal/models"
+	"github.com/divmora/zenith-console/internal/notify"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
 )
@@ -112,8 +115,11 @@ func TestDevServe(t *testing.T) {
 	runner := &tasks.Runner{Store: st, Exec: fake, Lic: lic, Log: log, Getenv: func(k string) string { return vars[k] }, Models: ms,
 		Cfg: tasks.Config{Image: "ghcr.io/divmora/zenith:0.5.0", MaxConcurrency: 1, TaskTimeout: time.Hour, Poll: 200 * time.Millisecond}}
 	srv := &Server{Store: st, Auth: a, License: lic, Log: log, Tasks: runner, Getenv: func(k string) string { return vars[k] }, PublicURL: "http://" + addr, Models: ms}
+	devNotifications(t, srv, st, vars, web)
+	runner.Notifier = srv.Notifier
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	go srv.Notifier.Run(rctx)
 	go runner.Run(rctx)
 
 	add := func(r store.Repo, by, prompt, persona string) store.Task {
@@ -169,6 +175,28 @@ func TestDevServe(t *testing.T) {
 	}
 	fmt.Fprintf(os.Stderr, "\nconsole on http://%s/auth/login\n\n", addr)
 	_ = (&http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
+}
+
+// devNotifications sets up one channel that works and one that is down; the
+// mail server is made up.
+func devNotifications(t *testing.T, srv *Server, st store.Store, vars map[string]string, web store.Repo) {
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ok" {
+			http.Error(w, "channel_is_archived", http.StatusGone)
+		}
+	}))
+	t.Cleanup(hook.Close)
+	vars["ZENITH_NOTIFY_SLACK_URL"], vars["ZENITH_NOTIFY_WEBHOOK_URL"], vars["ZENITH_NOTIFY_WEBHOOK_SECRET"] = hook.URL+"/ok", hook.URL+"/down", "dev-notify-secret-123"
+	srv.Notifier = &notify.Notifier{Store: st, Log: srv.Log, Getenv: srv.Getenv, PublicURL: srv.PublicURL, Allowed: srv.Auth.MayNotify,
+		Mail: &notify.Mailer{Addr: "127.0.0.1:1", From: mail.Address{Address: "zenith@example.com"}, TLS: notify.TLSNone}}
+	// Nobody is told about the made-up history.
+	for old, _ := st.PendingNotices(context.Background(), 1000); len(old) > 0; old = old[1:] {
+		_ = st.AddTaskNotices(context.Background(), old[0], nil)
+	}
+	_, _ = st.CreateChannel(context.Background(), store.NotificationChannel{Name: "#agents", Kind: store.ChannelSlack, URLEnv: "ZENITH_NOTIFY_SLACK_URL", CreatedBy: "asha@example.com",
+		Notices: store.Notices{Events: []string{store.EventPlan, store.EventFailed}, Summary: store.SummaryDaily}})
+	_, _ = st.CreateChannel(context.Background(), store.NotificationChannel{Name: "Storefront on-call", Kind: store.ChannelWebhook, URLEnv: "ZENITH_NOTIFY_WEBHOOK_URL", SecretEnv: "ZENITH_NOTIFY_WEBHOOK_SECRET",
+		RepoIDs: []string{web.ID}, CreatedBy: "asha@example.com", Notices: store.Notices{Events: []string{store.EventFailed}}})
 }
 
 func devEvent(seq int, typ string, extra map[string]any) []byte {

@@ -20,6 +20,7 @@ import (
 	"github.com/divmora/zenith-console/internal/ee/license"
 	"github.com/divmora/zenith-console/internal/hosts"
 	"github.com/divmora/zenith-console/internal/models"
+	"github.com/divmora/zenith-console/internal/notify"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
 	"github.com/divmora/zenith-console/internal/version"
@@ -64,6 +65,8 @@ type Server struct {
 	// Metrics are served at /metrics with MetricsToken (nil or "" = off).
 	Metrics      *Metrics
 	MetricsToken string
+	// Notifier sends notifications (nil in tests that send none).
+	Notifier *notify.Notifier
 }
 
 // Handler returns the HTTP handler for all routes.
@@ -82,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/license", s.Auth.Require(auth.RoleAdmin, s.putLicense))
 	mux.HandleFunc("GET /api/v1/audit", s.Auth.Require(auth.RoleAdmin, s.audit))
 	s.registerTokens(mux)
+	s.registerNotifications(mux)
 	s.registerTasks(mux)
 	s.registerEnvironment(mux)
 	s.registerFindings(mux)

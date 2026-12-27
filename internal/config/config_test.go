@@ -59,6 +59,46 @@ func TestOverrides(t *testing.T) {
 	}
 }
 
+func TestSMTP(t *testing.T) {
+	base := map[string]string{"SMTP_ADDR": "smtp.example.com:587", "SMTP_FROM": "Zenith <zenith@example.com>", "SMTP_USERNAME": "u", "SMTP_PASSWORD": "p"}
+	for name, c := range map[string]struct {
+		set       map[string]string
+		tls, want string
+	}{
+		"defaults":          {nil, "starttls", ""},
+		"port 465":          {map[string]string{"SMTP_ADDR": "smtp.example.com:465"}, "tls", ""},
+		"relay":             {map[string]string{"SMTP_TLS": "none", "SMTP_USERNAME": "", "SMTP_PASSWORD": ""}, "none", ""},
+		"password unsafe":   {map[string]string{"SMTP_TLS": "none"}, "", "in the clear"},
+		"no port":           {map[string]string{"SMTP_ADDR": "smtp.example.com"}, "", "host:port"},
+		"no sender":         {map[string]string{"SMTP_FROM": ""}, "", "SMTP_FROM must be"},
+		"no password":       {map[string]string{"SMTP_PASSWORD": ""}, "", "go together"},
+		"unknown mode":      {map[string]string{"SMTP_TLS": "ssl"}, "", "must be starttls"},
+		"sender, no server": {map[string]string{"SMTP_ADDR": ""}, "", "SMTP_ADDR is required"},
+	} {
+		m := valid()
+		for _, set := range []map[string]string{base, c.set} {
+			for k, v := range set {
+				m[Prefix+k] = v
+			}
+		}
+		got, err := Load(env(m))
+		if c.want != "" {
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if got.SMTP.TLS != c.tls || got.SMTP.From.Address != "zenith@example.com" {
+			t.Errorf("%s: %+v", name, got.SMTP)
+		}
+	}
+	if c, err := Load(env(valid())); err != nil || c.SMTP.Addr != "" {
+		t.Errorf("without a mail server: %+v, %v", c, err)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	tests := map[string]struct {
 		set  map[string]string

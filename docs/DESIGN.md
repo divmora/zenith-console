@@ -84,6 +84,7 @@ A missing or expired key (after the grace period) turns paid features off; it ne
 | Model proxy | Per-team and per-repository token and cost budgets |
 | Built-in personas, findings list and manual scans, fixing failing CI | Organisation-wide custom personas and task policies |
 | Image, setup script and variables per repository | |
+| Notifications: email, Slack-compatible and signed webhooks | |
 | OIDC sign-in | SSO domain and group rules, approver roles |
 | 30-day history | Long history and metrics, audit log, sandbox egress allowlist |
 
@@ -104,6 +105,7 @@ internal/hosts/            GitHub App and GitLab: repos, issues, tokens, webhook
 internal/tasks/            task model, state machine, queue
 internal/executor/         docker and kubernetes (from code-review-console)
 internal/modelproxy/       per-task tokens, provider calls, cost accounting
+internal/notify/           notifications: queue, email, Slack-compatible and signed webhooks
 internal/egress/           the sandboxes' egress allowlist and its proxy
 internal/store/            PostgreSQL, migrations
 internal/ee/license/       licence key, features, grace (license-go)

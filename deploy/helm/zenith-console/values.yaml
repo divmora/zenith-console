@@ -57,6 +57,19 @@ oidc:
   # null: the console's default (true).
   requireEmailVerified: null
 
+# Mail server for people's notifications. Empty address: no email. Channels
+# (Slack, webhooks) are set up in the console; their addresses go in
+# secret.extra as ZENITH_NOTIFY_<NAME>.
+smtp:
+  # host:port, e.g. smtp.example.com:587
+  address: ""
+  # Sender, e.g. Zenith <zenith@example.com>
+  from: ""
+  # The password goes in secret.smtpPassword.
+  username: ""
+  # starttls, tls or none. Empty: tls on port 465, else starttls.
+  tls: ""
+
 # Secrets. Every key of the chart's Secret (or of existingSecret) becomes an
 # environment variable of the console. With existingSecret, use the variable
 # names as keys: ZENITH_CONSOLE_DATABASE_URL, ZENITH_CONSOLE_OIDC_CLIENT_ID,
@@ -80,6 +93,8 @@ secret:
   license: ""
   # Bearer token for /metrics, 16+ characters. Empty: /metrics is off.
   metricsToken: ""
+  # Password for smtp.username.
+  smtpPassword: ""
   # Code host tokens, webhook secrets and model API keys, under the names the
   # console's hosts and model profiles use, e.g.
   #   GITHUB_TOKEN: ghp_...

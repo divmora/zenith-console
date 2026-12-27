@@ -17,6 +17,8 @@ type memTask struct {
 	bundle     []byte
 	checkpoint []byte
 	revise     *ReviseInput
+	// noticePending: a run ended and nobody was notified yet.
+	noticePending bool
 }
 
 func (m *Memory) initTasks() {
@@ -316,7 +318,7 @@ func (m *Memory) FinishTask(_ context.Context, id string, f Finish) error {
 	if f.Status == TaskDone {
 		t.checkpoint = nil
 	}
-	t.ResumeAction, t.ResumeText = "", ""
+	t.ResumeAction, t.ResumeText, t.noticePending = "", "", true
 	if u := f.Usage; u != nil {
 		t.ModelSpec, t.InputTokens, t.OutputTokens, t.CachedTokens, t.ModelCalls, t.CostUSD = u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD
 		t.ReviewTokens, t.ReviewCostUSD = u.ReviewTokens, u.ReviewCostUSD
@@ -362,6 +364,7 @@ func (m *Memory) RequestResume(_ context.Context, id, action, text, by string) (
 	}
 	t.Status, t.ResumeAction, t.ResumeText, t.ResumedBy = TaskQueued, action, text, by
 	t.ExitCode, t.Error, t.FinishedAt, t.CancelRequested, t.CancelledBy = nil, "", nil, false, ""
+	t.noticePending = false
 	return m.view(t), nil
 }
 
@@ -432,7 +435,7 @@ func (m *Memory) FailStaleTasks(_ context.Context, before time.Time) (int, error
 	now := m.now().UTC()
 	for _, t := range m.tasks {
 		if t.Status == TaskRunning && t.HeartbeatAt != nil && t.HeartbeatAt.Before(before) {
-			t.Status, t.Error, t.FinishedAt = TaskError, "the console running this task stopped", &now
+			t.Status, t.Error, t.FinishedAt, t.noticePending = TaskError, "the console running this task stopped", &now, true
 			n++
 		}
 	}

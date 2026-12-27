@@ -26,6 +26,7 @@ import (
 	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/hosts"
 	"github.com/divmora/zenith-console/internal/models"
+	"github.com/divmora/zenith-console/internal/notify"
 	"github.com/divmora/zenith-console/internal/store"
 )
 
@@ -90,6 +91,8 @@ type Runner struct {
 	Models *models.Service
 	// Observer is told what happens, for metrics (nil = nobody).
 	Observer Observer
+	// Notifier is woken when a run ends (nil = no notifications).
+	Notifier *notify.Notifier
 	// PublicURL is the console's address, for links in those comments.
 	PublicURL string
 
@@ -284,6 +287,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		if err := r.Store.FinishTask(context.WithoutCancel(parent), t.ID, f); err != nil {
 			log.Error("record task outcome", "error", err)
 		}
+		r.Notifier.Wake()
 		r.SyncFinding(parent, t)
 		r.Hub.Notify(t.ID)
 		log.Info("task finished", "status", f.Status, "error", f.Error)

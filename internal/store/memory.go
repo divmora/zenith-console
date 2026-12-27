@@ -30,6 +30,10 @@ type Memory struct {
 	ciChecked map[string]time.Time
 	reviewed  map[string]bool // pull request ID + " " + comment ID
 	tokens    map[string]*memToken
+
+	channels    []NotificationChannel
+	subscribers map[string]Subscriber
+	notices     []Notification
 }
 
 // NewMemory returns an empty in-memory store.

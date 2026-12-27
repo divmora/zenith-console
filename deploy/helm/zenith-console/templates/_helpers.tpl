@@ -114,7 +114,21 @@ Fail early on values that would start a console that can't work.
 {{- fail "set at least oidc.adminEmails, or nobody can sign in" }}
 {{- end }}
 {{- end }}
+{{- with .Values.smtp }}
+{{- if and (not .address) (or .from .username .tls) }}
+{{- fail "smtp.address is required when another smtp value is set" }}
+{{- end }}
+{{- if and .address (not .from) }}
+{{- fail "smtp.from is required with smtp.address: the sender of the emails" }}
+{{- end }}
+{{- if and .username (eq .tls "none") }}
+{{- fail "smtp.tls=none would send the password in the clear: use starttls or tls, or leave out smtp.username" }}
+{{- end }}
+{{- end }}
 {{- if and .Values.secret.create (not .Values.secret.existingSecret) }}
+{{- if ne (empty .Values.smtp.username) (empty .Values.secret.smtpPassword) }}
+{{- fail "smtp.username and secret.smtpPassword go together" }}
+{{- end }}
 {{- if and (not .Values.secret.databaseUrl) (not .Values.postgresql.enabled) }}
 {{- fail "secret.databaseUrl is required (PostgreSQL), or set postgresql.enabled=true for a trial database, or secret.existingSecret" }}
 {{- end }}
@@ -221,6 +235,12 @@ Fail early on values that would start a console that can't work.
 - name: ZENITH_CONSOLE_EGRESS_IMAGE
   value: {{ include "zc.image" $ | quote }}
 {{- end }}
+{{- end }}
+{{- with .Values.smtp }}
+{{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_SMTP_ADDR" "value" .address) }}
+{{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_SMTP_FROM" "value" .from) }}
+{{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_SMTP_USERNAME" "value" .username) }}
+{{- include "zc.optEnv" (dict "name" "ZENITH_CONSOLE_SMTP_TLS" "value" .tls) }}
 {{- end }}
 {{- with .Values.oidc }}
 - name: ZENITH_CONSOLE_OIDC_ISSUER

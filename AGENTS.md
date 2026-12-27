@@ -31,6 +31,7 @@ internal/hosts/       code host APIs the console calls itself: issue comments (t
 internal/executor/    sandboxes: Docker (volume per task, clone container with the token, zenith container
                       without it) and Kubernetes (pod per step, every step through exec, secrets on the exec's
                       stdin); executortest/ is a scripted fake
+internal/notify/      notifications: Notifier queues and sends them (email, Slack-compatible, signed webhooks)
 internal/egress/      the sandboxes' egress allowlist and the proxy that applies it (`zenith-console egress-proxy`, run by
                       the executors from the console's own image)
 internal/secrets/     hides credentials in text such as CI logs (copied from zenith); hide.go hides a repository's own secrets
@@ -129,6 +130,11 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
 - **Webhooks:** `/webhooks/{host}` is unauthenticated except for the host's signature/secret (named by
   `webhook_secret_env`); deliveries are de-duplicated; tasks start only for allowed repositories and people with
   write access. Everything the console posts to an issue goes through `hosts.Sanitize`.
+- **Notifications** (`internal/notify`): `FinishTask` and `FailStaleTasks` set `tasks.notice_pending`; the notifier turns it into
+  rows of `notifications` in one transaction (`AddTaskNotices`), so an outcome is announced once, also after a restart. Anything
+  new that ends a run must set the flag, and nothing about sending may touch the task. A message (`notify.Message`) leaves the console:
+  never add code, results, plans or error texts. Channel addresses are credentials: only their variable's name is stored
+  (prefix `ZENITH_NOTIFY_`), and errors go through `hide`. People are checked with `Auth.MayNotify` before every email.
 - **Pull requests the console opened** are in `pull_requests` (kept after retention deletes their task). Only those can
   be revised (`Task.Kind` = `revise`, `zenith revise`); such a task publishes by itself, and `ClaimTask` runs one at a time
   per pull request. Review comments (`internal/server/reviews.go`) start one only for people with write access, never for
