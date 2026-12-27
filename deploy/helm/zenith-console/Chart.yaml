@@ -5,8 +5,8 @@ description: >-
   agent. Runs each task step in its own Kubernetes pod.
 type: application
 # Chart and app versions move together and are bumped by release-please.
-version: 0.3.0 # x-release-please-version
-appVersion: "0.3.0" # x-release-please-version
+version: 0.4.0 # x-release-please-version
+appVersion: "0.4.0" # x-release-please-version
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/divmora/zenith-console
 sources:
