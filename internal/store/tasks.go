@@ -48,6 +48,9 @@ type RepoSettings struct {
 	// FixCI: when CI fails on a pull request the console opened, a task
 	// tries to fix it.
 	FixCI bool `json:"fix_ci"`
+	// AllReviewComments: every review comment on the code of a pull request
+	// the console opened starts a task, not only those with /zenith.
+	AllReviewComments bool `json:"all_review_comments"`
 }
 
 // Task statuses. done, failed, budget_exceeded, awaiting_approval and
@@ -111,6 +114,7 @@ type Task struct {
 	FinishedAt      *time.Time `json:"finished_at,omitempty"`
 	HeartbeatAt     *time.Time `json:"-"`
 	Runner          string     `json:"-"`
+	StartAfter      *time.Time `json:"-"` // ClaimTask leaves it queued until then
 	CancelRequested bool       `json:"cancel_requested,omitempty"`
 	CancelledBy     string     `json:"cancelled_by,omitempty"`
 

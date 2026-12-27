@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -163,4 +164,37 @@ func (m *Memory) ResetCIFixes(_ context.Context, id string) error {
 		p.CIAttempts, p.CIKey, p.CITaskID, p.CIStopped = 0, "", "", false
 	}
 	return nil
+}
+
+func (m *Memory) QueueReviewComments(_ context.Context, pullRequestID string, t Task, comments []ReviewComment, startAfter time.Time) (Task, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.pulls[pullRequestID]
+	if !ok {
+		return Task{}, 0, ErrNotFound
+	}
+	if m.reviewed == nil {
+		m.reviewed = map[string]bool{}
+	}
+	var fresh []ReviewComment
+	for _, c := range comments {
+		if key := p.ID + " " + c.ID; !m.reviewed[key] {
+			m.reviewed[key] = true
+			fresh = append(fresh, c)
+		}
+	}
+	if len(fresh) == 0 {
+		return Task{}, 0, nil
+	}
+	startAfter = startAfter.UTC()
+	for _, q := range m.sorted() {
+		if q.PullRequestID == p.ID && q.Status == TaskQueued && q.Source == SourceReview && q.CreatedBy == t.CreatedBy &&
+			len(q.revise.Comments)+len(fresh) <= MaxTaskComments {
+			in := ReviseInput{Comments: append(slices.Clone(q.revise.Comments), fresh...), Logs: q.revise.Logs}.clean()
+			q.revise, q.StartAfter = &in, &startAfter
+			return m.view(q), len(fresh), nil
+		}
+	}
+	t.Source, t.StartAfter = SourceReview, &startAfter
+	return m.insertRevise(*p, t, ReviseInput{Comments: fresh}), len(fresh), nil
 }

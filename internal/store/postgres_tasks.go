@@ -88,8 +88,8 @@ func (p *Postgres) CreateRepo(ctx context.Context, r Repo) (Repo, error) {
 		return Repo{}, ErrNotFound
 	}
 	r.ID, r.CreatedAt = uuid.NewString(), p.ts()
-	_, err := p.pool.Exec(ctx, `INSERT INTO repos (id, host_id, path, default_branch, created_by, created_at, fix_ci) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		r.ID, r.HostID, r.Path, r.DefaultBranch, r.CreatedBy, r.CreatedAt, r.FixCI)
+	_, err := p.pool.Exec(ctx, `INSERT INTO repos (id, host_id, path, default_branch, created_by, created_at, fix_ci, all_review_comments) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		r.ID, r.HostID, r.Path, r.DefaultBranch, r.CreatedBy, r.CreatedAt, r.FixCI, r.AllReviewComments)
 	switch {
 	case isUnique(err):
 		return Repo{}, ErrInUse
@@ -101,11 +101,11 @@ func (p *Postgres) CreateRepo(ctx context.Context, r Repo) (Repo, error) {
 	return r, nil
 }
 
-const repoCols = `id::text, host_id::text, path, default_branch, created_by, created_at, fix_ci`
+const repoCols = `id::text, host_id::text, path, default_branch, created_by, created_at, fix_ci, all_review_comments`
 
 func scanRepo(row pgx.Row) (Repo, error) {
 	var r Repo
-	err := row.Scan(&r.ID, &r.HostID, &r.Path, &r.DefaultBranch, &r.CreatedBy, &r.CreatedAt, &r.FixCI)
+	err := row.Scan(&r.ID, &r.HostID, &r.Path, &r.DefaultBranch, &r.CreatedBy, &r.CreatedAt, &r.FixCI, &r.AllReviewComments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Repo{}, ErrNotFound
 	}
@@ -140,7 +140,7 @@ func (p *Postgres) UpdateRepo(ctx context.Context, id string, s RepoSettings) (R
 	if uuid.Validate(id) != nil {
 		return Repo{}, ErrNotFound
 	}
-	return scanRepo(p.pool.QueryRow(ctx, `UPDATE repos SET fix_ci = $2 WHERE id = $1 RETURNING `+repoCols, id, s.FixCI))
+	return scanRepo(p.pool.QueryRow(ctx, `UPDATE repos SET fix_ci = $2, all_review_comments = $3 WHERE id = $1 RETURNING `+repoCols, id, s.FixCI, s.AllReviewComments))
 }
 
 func (p *Postgres) DeleteRepo(ctx context.Context, id string) error {
@@ -182,7 +182,7 @@ const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text,
 	image, result::text, branch, commit_sha, diff_truncated, diff IS NOT NULL, bundle IS NOT NULL,
 	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
 	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at,
-	source, issue_number, issue_url, project_id, kind, COALESCE(finding_id::text, ''), COALESCE(pull_request_id::text, ''),
+	source, issue_number, issue_url, project_id, kind, COALESCE(finding_id::text, ''), COALESCE(pull_request_id::text, ''), start_after,
 	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd`
 
 func scanTask(row pgx.Row) (Task, error) {
@@ -193,7 +193,7 @@ func scanTask(row pgx.Row) (Task, error) {
 		&t.CancelRequested, &t.CancelledBy, &t.Image, &result, &t.Branch, &t.CommitSHA, &t.DiffTruncated, &t.HasDiff, &t.HasBundle,
 		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
 		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt,
-		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID, &t.Kind, &t.FindingID, &t.PullRequestID,
+		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID, &t.Kind, &t.FindingID, &t.PullRequestID, &t.StartAfter,
 		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
@@ -252,7 +252,7 @@ func (p *Postgres) ClaimTask(ctx context.Context, runner, image string, limit in
 	}
 	now := p.ts()
 	t, err := scanTask(tx.QueryRow(ctx, `UPDATE tasks SET status = 'running', runner = $1, image = $2, started_at = $3, heartbeat_at = $3
-		WHERE id = (SELECT q.id FROM tasks q WHERE q.status = 'queued' AND NOT EXISTS (SELECT 1 FROM tasks o
+		WHERE id = (SELECT q.id FROM tasks q WHERE q.status = 'queued' AND (q.start_after IS NULL OR q.start_after <= $3) AND NOT EXISTS (SELECT 1 FROM tasks o
 				WHERE o.pull_request_id = q.pull_request_id AND o.id <> q.id AND (o.status = 'running' OR o.publish_state = 'running'))
 			ORDER BY q.created_at, q.id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+taskCols, runner, image, now))

@@ -81,4 +81,12 @@ func (r *Runner) revised(parent context.Context, taskID string) {
 		return
 	}
 	r.Log.Info("pull request revised", "task", t.ID, "source", t.Source, "url", t.PRURL, "status", t.Status, "publish", t.PublishState)
+	if t.Source == store.SourceReview {
+		// In the background: the next task on the pull request can start.
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			r.answerReview(parent, t)
+		}()
+	}
 }

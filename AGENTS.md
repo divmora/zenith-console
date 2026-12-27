@@ -105,6 +105,11 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
 - **Webhooks:** `/webhooks/{host}` is unauthenticated except for the host's signature/secret (named by
   `webhook_secret_env`); deliveries are de-duplicated; tasks start only for allowed repositories and people with
   write access. Everything the console posts to an issue goes through `hosts.Sanitize`.
+- **Pull requests the console opened** are in `pull_requests` (kept after retention deletes their task). Only those can
+  be revised (`Task.Kind` = `revise`, `zenith revise`); such a task publishes by itself, and `ClaimTask` runs one at a time
+  per pull request. Review comments (`internal/server/reviews.go`) start one only for people with write access, never for
+  bots; each comment is given to a task once (`review_comments`), whichever webhook event brings it. Replies
+  (`internal/tasks/reviews.go`) go through `hosts.Sanitize`, so none can start with the command again.
 - **A finished task has no sandbox left:** the runner removes it before recording the outcome.
 
 ## Verification

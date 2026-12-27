@@ -27,7 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { duration, shortSHA, tokens, usd, when } from "@/format";
-import type { Check, Result, Task, ZenithEvent } from "@/types";
+import type { Check, HandledComment, Result, Task, ZenithEvent } from "@/types";
 import { taskTitle } from "./Tasks";
 
 const finishedStatuses = new Set(["done", "failed", "budget_exceeded", "awaiting_approval", "usage_error", "cancelled", "error"]);
@@ -281,7 +281,7 @@ function PublishCard({ task, canDecide, privileged, onStarted }: { task: Task; c
           Pull request #{task.pr_number}
         </a>
         {task.pr_draft && <span className="rounded-full border px-2 py-0.5 text-xs">draft</span>}
-        <span className="text-muted-foreground">{revise ? "updated" : "opened"} by {task.published_by}</span>
+        <span className="text-muted-foreground">{revise ? "updated" : "opened"} by {task.published_by?.replace(/^(github|gitlab):/, "@")}</span>
       </div>
     );
   }
@@ -359,6 +359,36 @@ function TabButton({ active, children, ...props }: { active: boolean; children: 
   );
 }
 
+const outcomes = { changed: "Changed", not_changed: "Not changed", unanswered: "No answer" };
+
+// ReviewComments lists what the agent did about each review comment.
+function ReviewComments({ comments }: { comments: HandledComment[] }) {
+  return (
+    <div>
+      <p className="mb-2 font-medium">Review comments</p>
+      <ul className="space-y-2">
+        {comments.map((c) => (
+          <li key={c.id} className="rounded-md border px-3 py-2">
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              <span className={cn("font-medium", c.outcome === "changed" ? "text-success" : c.outcome === "unanswered" ? "text-warning" : "text-foreground")}>
+                {outcomes[c.outcome] ?? c.outcome}
+              </span>
+              {c.author && <span>for {c.author}</span>}
+              {c.path && (
+                <code>
+                  {c.path}
+                  {c.line ? ":" + c.line : ""}
+                </code>
+              )}
+            </p>
+            {c.note && <Prose text={c.note} className="mt-1" />}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ResultCard({ result, scan }: { result: Result; scan: boolean }) {
   const finalChecks = (result.checks ?? []).filter((c) => c.stage !== "baseline");
   return (
@@ -405,6 +435,7 @@ function ResultCard({ result, scan }: { result: Result; scan: boolean }) {
             </span>
           </div>
         )}
+        {(result.comments?.length ?? 0) > 0 && <ReviewComments comments={result.comments!} />}
         {finalChecks.length > 0 && <Checks checks={finalChecks} />}
       </CardContent>
     </Card>

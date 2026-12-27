@@ -54,6 +54,9 @@ type Server struct {
 	PublicURL string
 	// TriggerLabel starts a task when added to an issue ("zenith" when empty).
 	TriggerLabel string
+	// ReviewWait is how long a task for review comments waits for more of
+	// them (DefaultReviewWait when 0).
+	ReviewWait time.Duration
 	// Hosts calls code host APIs (hosts.New() when nil).
 	Hosts *hosts.Client
 	// Models holds the model profiles (built over Store when nil).

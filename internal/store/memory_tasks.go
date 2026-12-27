@@ -232,8 +232,7 @@ func (m *Memory) ClaimTask(_ context.Context, runner, image string, limit int) (
 		return nil, nil
 	}
 	for _, t := range m.sorted() {
-		if t.Status == TaskQueued && !m.revising(t) {
-			now := m.now().UTC()
+		if now := m.now().UTC(); t.Status == TaskQueued && !m.revising(t) && (t.StartAfter == nil || !t.StartAfter.After(now)) {
 			t.Status, t.Runner, t.Image, t.StartedAt, t.HeartbeatAt = TaskRunning, runner, image, &now, &now
 			v := m.view(t)
 			return &v, nil

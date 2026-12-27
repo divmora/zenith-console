@@ -53,9 +53,25 @@ type ReviseInput struct {
 // zenith gets only the protocol.Comment.
 type ReviewComment struct {
 	protocol.Comment
-	Kind    string `json:"kind,omitempty"`
-	ReplyTo string `json:"reply_to,omitempty"`
+	Kind    string `json:"kind,omitempty"`     // CommentThread or CommentGeneral
+	ReplyTo string `json:"reply_to,omitempty"` // the thread, for CommentThread
 }
+
+// Kinds of review comments.
+const (
+	CommentThread  = "thread"  // in a thread, where the reply goes too
+	CommentGeneral = "general" // on the pull request as a whole
+)
+
+// Prefixes of the IDs of comments that are not in a thread: GitHub numbers
+// those, comments in threads and reviews separately.
+const (
+	GeneralCommentPrefix = "comment-"
+	ReviewSummaryPrefix  = "review-"
+)
+
+// MaxTaskComments is how many review comments one task takes (zenith's limit).
+const MaxTaskComments = 100
 
 // CILog is the log of a failed CI job.
 type CILog struct {
@@ -87,6 +103,12 @@ type PullRequestStore interface {
 	// branches, pull request and (when empty) model are filled in. Several may wait for one pull
 	// request; ClaimTask runs them one after the other.
 	StartRevise(ctx context.Context, pullRequestID string, t Task, in ReviseInput) (Task, error)
+	// QueueReviewComments gives review comments to a revise task and says how
+	// many of them no task had yet; without any, nothing happens. They join
+	// the task that t.CreatedBy's comments on this pull request already wait
+	// in, or t is queued for them as StartRevise does. Either way the task
+	// starts no earlier than startAfter.
+	QueueReviewComments(ctx context.Context, pullRequestID string, t Task, comments []ReviewComment, startAfter time.Time) (Task, int, error)
 	// TaskReviseInput returns what a revise task was started with.
 	TaskReviseInput(ctx context.Context, taskID string) (ReviseInput, error)
 

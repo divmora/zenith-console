@@ -28,6 +28,7 @@ type Memory struct {
 	pulls    map[string]*PullRequest
 	// ciChecked is when each pull request's CI was last checked.
 	ciChecked map[string]time.Time
+	reviewed  map[string]bool // pull request ID + " " + comment ID
 }
 
 // NewMemory returns an empty in-memory store.

@@ -36,6 +36,7 @@ export interface Repo {
   created_by: string;
   created_at: string;
   fix_ci: boolean;
+  all_review_comments: boolean;
 }
 
 export type TaskStatus =
@@ -121,6 +122,16 @@ export interface Usage {
   model_calls: number;
 }
 
+// HandledComment says what a run did about a review comment.
+export interface HandledComment {
+  id: string;
+  author?: string;
+  path?: string;
+  line?: number;
+  outcome: "changed" | "not_changed" | "unanswered";
+  note?: string;
+}
+
 export interface Result {
   status: string;
   summary?: string;
@@ -138,6 +149,7 @@ export interface Result {
   warnings?: string[];
   uncovered_files?: string[];
   files_by_commands?: string[];
+  comments?: HandledComment[];
   secret_findings?: { path: string; line: number; rule: string }[];
   findings?: ReportedFinding[];
   steps: number;
