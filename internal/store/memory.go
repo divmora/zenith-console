@@ -26,6 +26,8 @@ type Memory struct {
 	sched    map[string]Schedule
 	findings map[string]*memFinding
 	pulls    map[string]*PullRequest
+	// ciChecked is when each pull request's CI was last checked.
+	ciChecked map[string]time.Time
 }
 
 // NewMemory returns an empty in-memory store.

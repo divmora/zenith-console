@@ -32,6 +32,14 @@ type PullRequest struct {
 	Model      string    `json:"model,omitempty"`   // that task's, which revise tasks use too
 	State      string    `json:"state"`             // as last seen: PROpen, PRMerged or PRClosed
 	CreatedAt  time.Time `json:"created_at"`
+
+	// Fixing its failing CI: how many fixes were tried since CI last
+	// passed, the CI result (hosts.CI.Key) and the task of the last one, and
+	// whether the console gave up until CI passes again.
+	CIAttempts int    `json:"ci_attempts,omitempty"`
+	CIKey      string `json:"-"`
+	CITaskID   string `json:"ci_task_id,omitempty"`
+	CIStopped  bool   `json:"ci_stopped,omitempty"`
 }
 
 // ReviseInput is what a revise task reacts to, stored with the task. All of
@@ -81,6 +89,21 @@ type PullRequestStore interface {
 	StartRevise(ctx context.Context, pullRequestID string, t Task, in ReviseInput) (Task, error)
 	// TaskReviseInput returns what a revise task was started with.
 	TaskReviseInput(ctx context.Context, taskID string) (ReviseInput, error)
+
+	// SetPullRequestState records the state seen at the code host.
+	SetPullRequestState(ctx context.Context, id, state string) error
+	// ClaimCIChecks returns up to limit open pull requests of repositories
+	// with FixCI whose CI wasn't checked since before, and marks them checked
+	// now. Those a task works on, or will, are left out.
+	ClaimCIChecks(ctx context.Context, before time.Time, limit int) ([]PullRequest, error)
+	// StartCIFix is StartRevise for the failing CI result key, and counts as
+	// one more attempt. ErrConflict when p is out of date or a task works on
+	// the pull request, or will.
+	StartCIFix(ctx context.Context, p PullRequest, key string, t Task, in ReviseInput) (Task, error)
+	// StopCIFixes records that the console gave up on the CI.
+	StopCIFixes(ctx context.Context, id string) error
+	// ResetCIFixes forgets the attempts: CI passed.
+	ResetCIFixes(ctx context.Context, id string) error
 }
 
 // reviseTask fills in t for work on p.

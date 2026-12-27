@@ -273,7 +273,7 @@ function AddHost({ onAdd }: { onAdd: (body: Record<string, string>) => Promise<b
         </Field>
       </div>
       <p className="text-xs text-muted-foreground sm:col-span-5">
-        To open pull requests the token needs write access: on GitHub contents and pull requests (read and write), on GitLab the
+        To open pull requests the token needs write access: on GitHub contents and pull requests (read and write; also Actions, read, to fix failing CI), on GitLab the
         api and write_repository scopes.
       </p>
     </form>

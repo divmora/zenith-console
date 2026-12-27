@@ -48,8 +48,8 @@ type Config struct {
 	StaleAfter     time.Duration
 	// ScheduleEvery is how often due schedules are checked.
 	ScheduleEvery time.Duration
-	// PullRequestEvery is how often a finding's open pull request is
-	// checked at the code host.
+	// PullRequestEvery is how often an open pull request (a finding's, or
+	// for its CI) is checked at the code host.
 	PullRequestEvery time.Duration
 }
 

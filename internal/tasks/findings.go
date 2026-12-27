@@ -69,12 +69,14 @@ func (r *Runner) syncFindings(ctx context.Context) {
 
 // followPullRequests asks the code hosts what became of findings' pull
 // requests until ctx ends: a finding is fixed when its pull request is
-// merged, and open again when it is closed without that.
+// merged, and open again when it is closed without that. It also looks at the
+// CI of pull requests in repositories with FixCI.
 func (r *Runner) followPullRequests(ctx context.Context) {
 	t := time.NewTicker(min(r.Cfg.PullRequestEvery, time.Minute))
 	defer t.Stop()
 	for {
 		r.checkPullRequests(ctx)
+		r.checkAllCI(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -106,6 +108,13 @@ func (r *Runner) checkPullRequests(ctx context.Context) {
 	}
 }
 
+func (r *Runner) hostClient() *hosts.Client {
+	if r.Hosts != nil {
+		return r.Hosts
+	}
+	return hosts.New()
+}
+
 func (r *Runner) checkPullRequest(ctx context.Context, f store.Finding) error {
 	repo, err := r.Store.GetRepo(ctx, f.RepoID)
 	if err != nil {
@@ -115,11 +124,7 @@ func (r *Runner) checkPullRequest(ctx context.Context, f store.Finding) error {
 	if err != nil {
 		return err
 	}
-	client := r.Hosts
-	if client == nil {
-		client = hosts.New()
-	}
-	pr, err := client.PullRequest(ctx, g.token, g.host, repo.Path, f.PRNumber)
+	pr, err := r.hostClient().PullRequest(ctx, g.token, g.host, repo.Path, f.PRNumber)
 	if err != nil {
 		return fmt.Errorf("%s", redactToken(err.Error(), g))
 	}

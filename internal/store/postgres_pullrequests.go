@@ -5,18 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-const pullRequestCols = `p.id::text, p.repo_id::text, r.host_id::text, r.path, p.number, p.url, p.branch, p.base_branch, COALESCE(p.task_id::text, ''), p.model, p.state, p.created_at`
+const pullRequestCols = `p.id::text, p.repo_id::text, r.host_id::text, r.path, p.number, p.url, p.branch, p.base_branch, COALESCE(p.task_id::text, ''), p.model, p.state, p.created_at,
+	p.ci_attempts, p.ci_key, COALESCE(p.ci_task_id::text, ''), p.ci_stopped`
 
 const fromPullRequests = ` FROM pull_requests p JOIN repos r ON r.id = p.repo_id`
 
 func scanPullRequest(row pgx.Row) (PullRequest, error) {
 	var p PullRequest
-	err := row.Scan(&p.ID, &p.RepoID, &p.HostID, &p.RepoPath, &p.Number, &p.URL, &p.Branch, &p.BaseBranch, &p.TaskID, &p.Model, &p.State, &p.CreatedAt)
+	err := row.Scan(&p.ID, &p.RepoID, &p.HostID, &p.RepoPath, &p.Number, &p.URL, &p.Branch, &p.BaseBranch, &p.TaskID, &p.Model, &p.State, &p.CreatedAt,
+		&p.CIAttempts, &p.CIKey, &p.CITaskID, &p.CIStopped)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PullRequest{}, ErrNotFound
 	}
@@ -82,4 +85,67 @@ func (p *Postgres) TaskReviseInput(ctx context.Context, taskID string) (ReviseIn
 		return in, err
 	}
 	return in, json.Unmarshal([]byte(*data), &in)
+}
+
+func (p *Postgres) SetPullRequestState(ctx context.Context, id, state string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE pull_requests SET state = $2 WHERE id = $1`, id, state)
+	return err
+}
+
+// pullRequestIdle is true for a pull request p that no task works on or
+// waits for.
+const pullRequestIdle = `NOT EXISTS (SELECT 1 FROM tasks t WHERE t.pull_request_id = p.id AND (t.status IN ('queued', 'running') OR t.publish_state = 'running'))`
+
+func (p *Postgres) ClaimCIChecks(ctx context.Context, before time.Time, limit int) ([]PullRequest, error) {
+	rows, err := p.pool.Query(ctx, `UPDATE pull_requests p SET ci_checked_at = $1 FROM repos r WHERE r.id = p.repo_id AND p.id IN (
+			SELECT p.id FROM pull_requests p JOIN repos r ON r.id = p.repo_id
+			WHERE p.state = 'open' AND r.fix_ci AND (p.ci_checked_at IS NULL OR p.ci_checked_at < $2) AND `+pullRequestIdle+`
+			ORDER BY p.ci_checked_at NULLS FIRST, p.id LIMIT $3 FOR UPDATE OF p SKIP LOCKED)
+		RETURNING `+pullRequestCols, p.ts(), before.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PullRequest{}
+	for rows.Next() {
+		pr, err := scanPullRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pr)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) StartCIFix(ctx context.Context, pr PullRequest, key string, t Task, in ReviseInput) (Task, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	tag, err := tx.Exec(ctx, `UPDATE pull_requests p SET ci_attempts = ci_attempts + 1, ci_key = $3
+		WHERE p.id = $1 AND p.ci_attempts = $2 AND NOT p.ci_stopped AND `+pullRequestIdle, pr.ID, pr.CIAttempts, key)
+	if err != nil {
+		return Task{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return Task{}, ErrConflict
+	}
+	if t, err = p.insertRevise(ctx, tx, pr, t, in); err != nil {
+		return Task{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE pull_requests SET ci_task_id = $2 WHERE id = $1`, pr.ID, t.ID); err != nil {
+		return Task{}, err
+	}
+	return t, tx.Commit(ctx)
+}
+
+func (p *Postgres) StopCIFixes(ctx context.Context, id string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE pull_requests SET ci_stopped = true WHERE id = $1`, id)
+	return err
+}
+
+func (p *Postgres) ResetCIFixes(ctx context.Context, id string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE pull_requests SET ci_attempts = 0, ci_key = '', ci_task_id = NULL, ci_stopped = false WHERE id = $1`, id)
+	return err
 }

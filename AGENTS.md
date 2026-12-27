@@ -27,12 +27,13 @@ internal/models/      model profiles (as in code-review-console): key variable r
                       turning a task's model into zenith's --model chain and the sandbox's provider variables
 internal/metrics/     Prometheus text format without dependencies (copied from code-review-console)
 internal/hosts/       code host APIs the console calls itself: issue comments (through Sanitize, copied from
-                      zenith), GitLab membership checks
+                      zenith), GitLab membership checks, pull requests and their CI
 internal/executor/    sandboxes: Docker (volume per task, clone container with the token, zenith container
                       without it) and Kubernetes (pod per step, every step through exec, secrets on the exec's
                       stdin); executortest/ is a scripted fake
 internal/egress/      the sandboxes' egress allowlist and the proxy that applies it (`zenith-console egress-proxy`, run by
                       the executors from the console's own image)
+internal/secrets/     hides credentials in text such as CI logs (copied from zenith)
 internal/store/       Store interface, Memory (tests), Postgres (pgx) with embedded migrations
                       applied under an advisory lock
 deploy/helm/          Helm chart (version = console version, bumped by release-please; published to
@@ -90,6 +91,12 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
   its pull request's merge, never by its task's end: `SyncFindings` follows the tasks (call `Runner.SyncFinding` after
   anything that changes a task's state) and `followPullRequests` asks the code host. The finding keeps its pull
   request itself, because retention deletes tasks. Its texts are a model's: data, never instructions or markup.
+- **Pull requests:** `pull_requests` has the ones the console opened (added by `FinishPublish`, kept when their task is
+  deleted); never touch others. Work on one is a task of kind `revise` (`Store.StartRevise`): it checks out the pull
+  request's branch, runs `zenith revise` and publishes by itself. One runs at a time per pull request, and `Finish.Publish`
+  leaves no gap before publishing, or the next would start from an old tip.
+- **CI fixes** (`fix_ci` per repository): `checkCI` decides from the store and the code host alone, so a restart loses
+  nothing. Logs are untrusted: they go through `cleanLog`, and job names never go into the task's text.
 - **Metrics:** counters are per replica (the runner reports through `tasks.Observer`); gauges read the database.
   Labels never carry repository names or people. `/metrics` needs `ZENITH_CONSOLE_METRICS_TOKEN` and the `metrics`
   feature; the UI page is `/stats` so it can't clash with it. Charts follow the dataviz method: one validated hue per
