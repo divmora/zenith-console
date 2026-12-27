@@ -20,6 +20,7 @@ import {
 import { get, getText, post } from "@/api";
 import { useMe } from "@/App";
 import { ErrorNote, StatusBadge } from "@/components/common";
+import { SeverityBadge } from "@/components/finding";
 import { DiffView } from "@/components/DiffView";
 import { Prose } from "@/components/Prose";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { duration, shortSHA, tokens, usd, when } from "@/format";
-import type { Check, HandledComment, Result, Setup, Task, ZenithEvent } from "@/types";
+import type { Check, HandledComment, Result, Review, Setup, Task, ZenithEvent } from "@/types";
 import { taskTitle } from "./Tasks";
 
 const finishedStatuses = new Set(["done", "failed", "budget_exceeded", "awaiting_approval", "usage_error", "cancelled", "error"]);
@@ -153,6 +154,12 @@ export default function TaskPage() {
               <span title={`${usage.input_tokens} in, ${usage.output_tokens} out${usage.cached_input_tokens ? `, ${usage.cached_input_tokens} from cache` : ""}`}>
                 {tokens(usage.input_tokens + usage.output_tokens)} tokens, {usage.model_calls} model calls
                 {task.cost_usd > 0 && `, ${usd(task.cost_usd)}`}
+              </span>
+            )}
+            {usage?.review && (
+              <span>
+                {tokens(usage.review.input_tokens + usage.review.output_tokens)} of them for the review
+                {usage.review.currency === "USD" && (usage.review.cost ?? 0) > 0 && `, ${usd(usage.review.cost)}`}
               </span>
             )}
             {task.model && <span>model {task.model}</span>}
@@ -402,6 +409,69 @@ function ReviewComments({ comments }: { comments: HandledComment[] }) {
   );
 }
 
+const remarkKinds: Record<string, string> = {
+  bug: "Bug",
+  behaviour_change: "Unasked change",
+  unsupported_claim: "Unsupported claim",
+  check_gap: "Gap in the checks",
+  other: "Other",
+};
+
+// reviewOutcome says in a few words how the review of a change ended.
+function reviewOutcome(r: Review): string {
+  if (r.status === "incomplete") return "not completed";
+  const n = r.remarks?.length ?? 0;
+  if (n === 0) return "no remarks";
+  const open = r.remarks!.filter((m) => !m.resolved).length;
+  return `${n} remark${n === 1 ? "" : "s"}, ${open === 0 ? "all resolved" : open + " open"}`;
+}
+
+// ChangeReview shows zenith's own review of the change, open remarks first.
+function ChangeReview({ review: r }: { review: Review }) {
+  const remarks = [...(r.remarks ?? [])].sort((a, b) => Number(a.resolved) - Number(b.resolved));
+  return (
+    <div>
+      <p className="mb-2 flex flex-wrap items-baseline gap-x-2">
+        <span className="font-medium">Zenith's review: {reviewOutcome(r)}</span>
+        <span className="text-xs text-muted-foreground">
+          by {r.model}, {r.rounds} round{r.rounds === 1 ? "" : "s"}
+          {r.sent_back ? `, sent back to the agent ${r.sent_back === 1 ? "once" : r.sent_back + " times"}` : ""}
+        </span>
+      </p>
+      {r.status === "incomplete" && <p className="mb-2 text-warning">The final change was not fully reviewed: {r.error || "the review stopped early"}</p>}
+      {r.diff_truncated && <p className="mb-2 text-xs text-muted-foreground">The diff was too long to show the reviewer whole; it could still read the files.</p>}
+      {remarks.length > 0 && (
+        <ul className="space-y-2">
+          {remarks.map((m) => (
+            <li key={m.id} className="rounded-md border px-3 py-2">
+              <details open={!m.resolved}>
+                <summary className="cursor-pointer">
+                  <span className={cn("mr-2 text-xs font-medium", m.resolved ? "text-success" : "text-warning")}>{m.resolved ? "Resolved" : "Open"}</span>
+                  <SeverityBadge severity={m.severity} />
+                  <span className="ml-2 font-medium">{m.title}</span>
+                </summary>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {remarkKinds[m.kind] ?? m.kind}
+                  {m.path && (
+                    <>
+                      {" in "}
+                      <code>
+                        {m.path}
+                        {m.line ? ":" + m.line : ""}
+                      </code>
+                    </>
+                  )}
+                </p>
+                <Prose text={m.detail} className="mt-1" />
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ResultCard({ result, scan }: { result: Result; scan: boolean }) {
   const finalChecks = (result.checks ?? []).filter((c) => c.stage !== "baseline");
   return (
@@ -448,6 +518,7 @@ function ResultCard({ result, scan }: { result: Result; scan: boolean }) {
             </span>
           </div>
         )}
+        {result.review && <ChangeReview review={result.review} />}
         {(result.comments?.length ?? 0) > 0 && <ReviewComments comments={result.comments!} />}
         {finalChecks.length > 0 && <Checks checks={finalChecks} />}
       </CardContent>
@@ -533,11 +604,27 @@ function Timeline({ events, running, test }: { events: ZenithEvent[]; running: b
   if (events.length === 0) {
     return <p className="text-sm text-muted-foreground">{running ? "Waiting for the sandbox to start…" : "No activity was recorded."}</p>;
   }
+  const item = (e: ZenithEvent) => <EventItem key={e.seq} event={e} test={test} result={e.tool ? results.get(e.tool.id) : undefined} />;
+  // What the reviewer did is set apart from the agent's work.
+  const groups: { review: boolean; events: ZenithEvent[] }[] = [];
+  events.forEach((e, i) => {
+    // The setup script's outcome takes the place of "running".
+    if (e.setup?.state === "running" && events[i + 1]) return;
+    const review = e.phase === "review";
+    if (groups.length === 0 || groups[groups.length - 1].review !== review) groups.push({ review, events: [] });
+    groups[groups.length - 1].events.push(e);
+  });
   return (
     <ol className="space-y-2">
-      {events.map((e, i) =>
-        // The setup script's outcome takes the place of "running".
-        e.setup?.state === "running" && events[i + 1] ? null : <EventItem key={e.seq} event={e} test={test} result={e.tool ? results.get(e.tool.id) : undefined} />,
+      {groups.map((g) =>
+        g.review ? (
+          <li key={g.events[0].seq} className="rounded-md border border-dashed px-3 py-2">
+            <p className="mb-2 text-xs font-medium text-muted-foreground">The reviewer reads the change</p>
+            <ol className="space-y-2">{g.events.map(item)}</ol>
+          </li>
+        ) : (
+          g.events.map(item)
+        ),
       )}
       {running && <li className="pl-7 text-sm text-muted-foreground">Working…</li>}
       <div ref={endRef} />
@@ -585,6 +672,22 @@ function EventItem({ event: e, result, test }: { event: ZenithEvent; result?: Ze
           <span className="text-xs text-muted-foreground">
             {e.finding.severity}, <code>{e.finding.path + ":" + e.finding.start_line}</code>
           </span>
+        </Row>
+      ) : null;
+    case "review":
+      return e.review ? (
+        <Row icon={<ScanSearch className={cn("size-4", e.review.status === "incomplete" && "text-warning")} />}>
+          <span className="font-medium">Reviewed the change: {reviewOutcome(e.review)}</span>
+          {e.review.error && <span className="text-muted-foreground"> ({e.review.error})</span>}
+          {(e.review.remarks?.length ?? 0) > 0 && (
+            <ul className="mt-1 list-disc pl-5 text-muted-foreground">
+              {e.review.remarks!.map((m) => (
+                <li key={m.id}>
+                  {m.title} ({m.resolved ? "resolved" : m.severity})
+                </li>
+              ))}
+            </ul>
+          )}
         </Row>
       ) : null;
     case "warning":
@@ -707,6 +810,7 @@ function toolSummary(name: string, input: unknown): string {
 function ToolCall({ event: e, result }: { event: ZenithEvent; result?: ZenithEvent }) {
   const t = e.tool!;
   if (t.name === "finish" || t.name === "finish_scan") return null; // the summary shows in the result
+  if (t.name === "submit_review" && !result?.tool?.is_error) return null; // the review has its own row
   if (t.name === "report_finding" && !result?.tool?.is_error) return null; // the finding has its own row
   const summary = toolSummary(t.name, t.input);
   const out = result?.tool;

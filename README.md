@@ -158,8 +158,18 @@ environment and its own process can't be read through `/proc`).
 zenith (`--price`), which charges each call at the prices of the model that answered. Calls of a model without prices
 count as 0. The pull requests zenith opens then name the task's cost next to its tokens. With a licence that has `budgets`, admins set
 daily token budgets (UTC) for all repositories and for each repository: a task that would start over a budget doesn't
-start, and a running one is given what is left (`--max-tokens`). Zenith's review of the change comes on top of that, with
-at most 500,000 tokens per run; they count towards the day's use.
+start, and a running one is given what is left: a quarter of it, at most 500,000 tokens, for the review of the change
+(`--max-review-tokens`), and the rest for the agent (`--max-tokens`).
+
+#### Review of the change
+
+From zenith 0.5.0 on, a separate conversation [reviews each change](https://github.com/divmora/zenith#review-of-the-change)
+before it is committed. The task page lists its remarks, open or resolved, and sets the reviewer's steps apart from the
+agent's; the task page and **Usage** show its part of the tokens and cost. On the **Models** page admins can turn it off
+or let another profile review (through the API: `PUT /api/v1/review` with `off` and `model`). A sandbox holds one key,
+endpoint and region per provider, so a task whose model needs other ones for the review model's provider is reviewed by
+its own model; the page names the models this applies to. Older zenith images refuse the review's flags: the console then
+runs them again without.
 
 ### Kubernetes (paid)
 

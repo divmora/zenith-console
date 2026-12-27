@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
@@ -147,6 +148,16 @@ type Choice struct {
 // SettingKey is the settings row holding the Choice.
 const SettingKey = "models"
 
+// ReviewChoice says how zenith reviews finished changes.
+type ReviewChoice struct {
+	Off bool `json:"off"`
+	// Model is the profile that reviews; "" = each task's own model.
+	Model string `json:"model"`
+}
+
+// ReviewKey is the settings row holding the ReviewChoice.
+const ReviewKey = "review"
+
 // Service reads model profiles and turns them into what a sandbox needs.
 type Service struct {
 	Store store.Store
@@ -199,6 +210,30 @@ func (s *Service) SetChoice(ctx context.Context, c Choice) error {
 	return s.Store.SetSetting(ctx, SettingKey, string(b))
 }
 
+// Review returns how changes are reviewed (on, by the task's model, when never set).
+func (s *Service) Review(ctx context.Context) (ReviewChoice, error) {
+	var c ReviewChoice
+	v, err := s.Store.GetSetting(ctx, ReviewKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	return c, json.Unmarshal([]byte(v), &c)
+}
+
+// SetReview saves how changes are reviewed; the model must be a profile.
+func (s *Service) SetReview(ctx context.Context, c ReviewChoice) error {
+	if c.Model != "" {
+		if _, err := s.Store.GetModelProfile(ctx, c.Model); err != nil {
+			return fmt.Errorf("no model %q", c.Model)
+		}
+	}
+	b, _ := json.Marshal(c)
+	return s.Store.SetSetting(ctx, ReviewKey, string(b))
+}
+
 // KeySet reports whether the console has the profile's key (always true
 // for providers that need none; Bedrock needs AWS credentials).
 func (s *Service) KeySet(p store.ModelProfile) bool {
@@ -249,6 +284,8 @@ type Resolved struct {
 	Env  map[string]string
 	// Primary is the first profile (zero for the legacy spec).
 	Primary store.ModelProfile
+	// Profiles are the profiles behind Spec, in its order.
+	Profiles []store.ModelProfile
 	// Prices are zenith's --price values, one for each model with prices.
 	Prices []string
 	// Skipped are fallbacks left out because their variables clash with
@@ -293,9 +330,6 @@ func (s *Service) Resolve(ctx context.Context, name string) (Resolved, error) {
 	var r Resolved
 	r.Env = map[string]string{}
 	var specs []string
-	// zenith reads one set of variables per provider, so every profile of
-	// a provider in the chain must use the same key, endpoint and region.
-	binding := map[string]string{}
 	for i, n := range chain {
 		p, ok := byName[n]
 		if !ok {
@@ -304,21 +338,12 @@ func (s *Service) Resolve(ctx context.Context, name string) (Resolved, error) {
 			}
 			continue
 		}
-		prov, _ := ProviderByName(p.Provider)
-		b := cmp(p.APIKeyEnv, prov.KeyEnv) + "|" + p.BaseURL + "|" + p.Region
-		if old, ok := binding[p.Provider]; ok && old != b {
-			r.Skipped = append(r.Skipped, n)
-			continue
-		}
-		binding[p.Provider] = b
 		env := s.Env(p)
-		if i > 0 && clashes(r.Env, env) {
+		if i > 0 && !r.fits(p, env) {
 			r.Skipped = append(r.Skipped, n)
 			continue
 		}
-		for k, v := range env {
-			r.Env[k] = v
-		}
+		maps.Copy(r.Env, env)
 		if i == 0 {
 			r.Primary = p
 		}
@@ -326,9 +351,75 @@ func (s *Service) Resolve(ctx context.Context, name string) (Resolved, error) {
 			r.Prices = append(r.Prices, priceArgs(p)...)
 		}
 		specs = append(specs, p.Spec())
+		r.Profiles = append(r.Profiles, p)
 	}
 	r.Spec = strings.Join(specs, ",")
 	return r, nil
+}
+
+// fits reports whether p, which needs env, can be used next to r's models.
+// zenith reads one set of variables per provider, so every profile of a
+// provider must use the same key, endpoint and region.
+func (r *Resolved) fits(p store.ModelProfile, env map[string]string) bool {
+	return !clashes(r.Env, env) && !slices.ContainsFunc(r.Profiles, func(q store.ModelProfile) bool {
+		return q.Provider == p.Provider && binding(q) != binding(p)
+	})
+}
+
+func binding(p store.ModelProfile) string {
+	prov, _ := ProviderByName(p.Provider)
+	return cmp(p.APIKeyEnv, prov.KeyEnv) + "|" + p.BaseURL + "|" + p.Region
+}
+
+// AddReviewer gives r what profile name needs to review the change, next to
+// r's own models, and returns its spec. It returns "" and leaves r as it is
+// when the profile doesn't fit (see fits) or is gone: then the task's own
+// model has to review.
+func (s *Service) AddReviewer(ctx context.Context, r *Resolved, name string) (string, error) {
+	p, err := s.Store.GetModelProfile(ctx, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	env := s.Env(p)
+	if !r.fits(p, env) {
+		return "", nil
+	}
+	if r.Env == nil {
+		r.Env = map[string]string{}
+	}
+	maps.Copy(r.Env, env)
+	if !slices.ContainsFunc(r.Profiles, func(q store.ModelProfile) bool { return q.Spec() == p.Spec() }) {
+		r.Prices = append(r.Prices, priceArgs(p)...)
+	}
+	return p.Spec(), nil
+}
+
+// ReviewConflicts names the profiles that the review model can't be used
+// next to: tasks with them are reviewed by their own model.
+func (s *Service) ReviewConflicts(ctx context.Context, c ReviewChoice) ([]string, error) {
+	out := []string{}
+	if c.Off || c.Model == "" {
+		return out, nil
+	}
+	profiles, err := s.Store.ListModelProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range profiles {
+		r, err := s.Resolve(ctx, p.Name)
+		if err != nil {
+			return nil, err
+		}
+		if spec, err := s.AddReviewer(ctx, &r, c.Model); err != nil {
+			return nil, err
+		} else if spec == "" {
+			out = append(out, p.Name)
+		}
+	}
+	return out, nil
 }
 
 // BySpec returns the profile whose spec is spec (the model a run reports).
@@ -346,18 +437,28 @@ func (s *Service) BySpec(ctx context.Context, spec string) (store.ModelProfile, 
 	return store.ModelProfile{}, false
 }
 
-// PricesFor returns zenith's --price values for a chain of specs, from
-// the profiles that have them.
-func (s *Service) PricesFor(ctx context.Context, chain string) []string {
-	var out, seen []string
+// ProfilesFor returns the profiles of a chain of specs, without those that
+// have none.
+func (s *Service) ProfilesFor(ctx context.Context, chain string) []store.ModelProfile {
+	var out []store.ModelProfile
+	var seen []string
 	for spec := range strings.SplitSeq(chain, ",") {
 		if slices.Contains(seen, spec) {
 			continue
 		}
 		seen = append(seen, spec)
 		if p, ok := s.BySpec(ctx, spec); ok {
-			out = append(out, priceArgs(p)...)
+			out = append(out, p)
 		}
+	}
+	return out
+}
+
+// PricesFor returns zenith's --price values for profiles that have prices.
+func PricesFor(profiles []store.ModelProfile) []string {
+	var out []string
+	for _, p := range profiles {
+		out = append(out, priceArgs(p)...)
 	}
 	return out
 }

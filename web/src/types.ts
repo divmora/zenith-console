@@ -139,6 +139,32 @@ export interface Usage {
   cached_input_tokens?: number;
   cache_write_tokens?: number;
   model_calls: number;
+  cost?: number;
+  currency?: string;
+  review?: Usage; // the part of the rest that reviewing the change used
+}
+
+// ReviewRemark is one thing zenith's review of the change found.
+export interface ReviewRemark {
+  id: string;
+  kind: string;
+  severity: Severity;
+  title: string;
+  detail: string;
+  path?: string;
+  line?: number;
+  round: number;
+  resolved: boolean;
+}
+
+export interface Review {
+  status: "completed" | "incomplete";
+  error?: string;
+  model: string;
+  rounds: number;
+  sent_back?: number;
+  diff_truncated?: boolean;
+  remarks?: ReviewRemark[];
 }
 
 // HandledComment says what a run did about a review comment.
@@ -171,6 +197,7 @@ export interface Result {
   comments?: HandledComment[];
   secret_findings?: { path: string; line: number; rule: string }[];
   findings?: ReportedFinding[];
+  review?: Review;
   steps: number;
   usage: Usage;
   started_at?: string;
@@ -201,6 +228,7 @@ export interface ZenithEvent {
   commit?: { sha: string; branch?: string; message?: string; files?: string[] };
   check?: Check;
   finding?: ReportedFinding;
+  review?: Review;
   setup?: Setup;
   result?: Result;
 }
@@ -336,6 +364,14 @@ export interface ModelsList {
   providers: Provider[];
   legacy_default?: string;
   key_prefix: string;
+  review: ReviewChoice;
+}
+
+// ReviewChoice says how zenith reviews finished changes.
+export interface ReviewChoice {
+  off: boolean;
+  model: string; // "" = the task's own model
+  conflicts: string[]; // models whose tasks that model can't review
 }
 
 export interface RepoUsage {
@@ -344,6 +380,8 @@ export interface RepoUsage {
   input_tokens: number;
   output_tokens: number;
   cost_usd: number;
+  review_tokens: number;
+  review_cost_usd: number;
 }
 
 export interface UsageReport {

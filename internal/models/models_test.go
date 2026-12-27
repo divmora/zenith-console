@@ -126,7 +126,7 @@ func TestPrices(t *testing.T) {
 	if err != nil || !slices.Equal(r.Prices, want) {
 		t.Errorf("Resolve prices = %q, %v", r.Prices, err)
 	}
-	if got := s.PricesFor(ctx, r.Spec+",anthropic:c,openai:gone"); !slices.Equal(got, want) {
+	if got := PricesFor(s.ProfilesFor(ctx, r.Spec+",anthropic:c,openai:gone")); !slices.Equal(got, want) {
 		t.Errorf("PricesFor = %q", got)
 	}
 	for name, p := range map[string]store.ModelProfile{

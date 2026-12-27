@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -19,6 +20,7 @@ func (s *Server) registerModels(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/models/{name}", s.Auth.Require(auth.RoleAdmin, s.putModel))
 	mux.HandleFunc("DELETE /api/v1/models/{name}", s.Auth.Require(auth.RoleAdmin, s.deleteModel))
 	mux.HandleFunc("PUT /api/v1/models", s.Auth.Require(auth.RoleAdmin, s.putModelChoice))
+	mux.HandleFunc("PUT /api/v1/review", s.Auth.Require(auth.RoleAdmin, s.putReview))
 	mux.HandleFunc("GET /api/v1/usage", s.Auth.Require(auth.RoleMember, s.usage))
 	mux.HandleFunc("PUT /api/v1/budgets", s.Auth.Require(auth.RoleAdmin, s.putBudgets))
 }
@@ -47,6 +49,11 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request, _ *store.Ses
 		s.serverError(w, err)
 		return
 	}
+	rv, err := s.reviewView(r.Context())
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
 	out := make([]modelView, 0, len(profiles))
 	for _, p := range profiles {
 		out = append(out, modelView{p, ms.KeySet(p)})
@@ -56,7 +63,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request, _ *store.Ses
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profiles": out, "default": c.Default, "fallback": c.Fallback, "providers": models.Providers,
-		"legacy_default": ms.LegacySpec, "key_prefix": models.ModelKeyPrefix,
+		"legacy_default": ms.LegacySpec, "key_prefix": models.ModelKeyPrefix, "review": rv,
 	})
 }
 
@@ -116,6 +123,13 @@ func (s *Server) deleteModel(w http.ResponseWriter, r *http.Request, sess *store
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "it is the default or a fallback: change those first"})
 		return
 	}
+	if rv, err := s.models().Review(ctx); err != nil {
+		s.serverError(w, err)
+		return
+	} else if rv.Model == name {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "it reviews the changes: choose another model for that first"})
+		return
+	}
 	switch err := s.Store.DeleteModelProfile(ctx, name); {
 	case errors.Is(err, store.ErrNotFound):
 		notFound(w, "model")
@@ -138,6 +152,40 @@ func (s *Server) putModelChoice(w http.ResponseWriter, r *http.Request, sess *st
 	}
 	_ = s.Store.Audit(r.Context(), sess.Email, "model.choice", c.Default, map[string]any{"fallback": c.Fallback})
 	writeJSON(w, http.StatusOK, c)
+}
+
+// reviewView is the review setting, with the models (Conflicts) whose tasks
+// the chosen review model can't review.
+type reviewView struct {
+	models.ReviewChoice
+	Conflicts []string `json:"conflicts"`
+}
+
+func (s *Server) reviewView(ctx context.Context) (reviewView, error) {
+	c, err := s.models().Review(ctx)
+	if err != nil {
+		return reviewView{}, err
+	}
+	conflicts, err := s.models().ReviewConflicts(ctx, c)
+	return reviewView{c, conflicts}, err
+}
+
+func (s *Server) putReview(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	var c models.ReviewChoice
+	if !decode(w, r, &c) {
+		return
+	}
+	if err := s.models().SetReview(r.Context(), c); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	_ = s.Store.Audit(r.Context(), sess.Email, "review.put", c.Model, map[string]any{"off": c.Off})
+	v, err := s.reviewView(r.Context())
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 // usage sums token use and cost per repository over the last ?days (1 =

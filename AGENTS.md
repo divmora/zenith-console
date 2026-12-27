@@ -82,7 +82,12 @@ deploy/kubernetes/    the sandboxes' namespace, RBAC and NetworkPolicy for insta
 - **Usage and budgets:** usage is zenith's own count from the result (whole task), stored per task; so is the
   cost, at the profiles' prices (`Resolved.Prices`, passed as `--price`). Never work the cost out from the totals:
   they don't say which model's calls were cached. Budgets (`budgets` feature) are checked before a task starts; what is left
-  goes to zenith as `--max-tokens`. A usage read error lets the task run, as in code-review-console.
+  goes to zenith, divided between `--max-tokens` and `--max-review-tokens` (`review.args`), which zenith counts separately.
+  A usage read error lets the task run, as in code-review-console.
+- **Review of the change** (`internal/tasks/review.go`): zenith's, on by default; the console only sets it up (settings row
+  `review`). Pass review flags only when something differs from zenith's defaults, and never to `zenith scan` or a run that
+  ends with a plan. Images before 0.5.0 refuse them, and then `runTask` runs zenith again without. The review
+  model must never change the variables of the task's own models (`models.AddReviewer`).
 - **Schedules** (`schedules` feature): cron in UTC via robfig/cron (five fields or descriptors, at most hourly);
   `ClaimDueSchedule` moves the next run inside a `FOR UPDATE SKIP LOCKED` transaction, so instances never double-run;
   a run is skipped while the previous task is unfinished.

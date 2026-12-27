@@ -73,6 +73,7 @@ export default function UsagePage() {
                   <TableHead className="text-right">Input</TableHead>
                   <TableHead className="text-right">Output</TableHead>
                   <TableHead className="text-right">Cost</TableHead>
+                  <TableHead className="text-right">Of which reviews</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -83,6 +84,9 @@ export default function UsagePage() {
                     <TableCell className="text-right">{tokens(r.input_tokens)}</TableCell>
                     <TableCell className="text-right">{tokens(r.output_tokens)}</TableCell>
                     <TableCell className="text-right">{usd(r.cost_usd)}</TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      {r.review_tokens > 0 ? tokens(r.review_tokens) + " tokens" + (r.review_cost_usd > 0 ? ", " + usd(r.review_cost_usd) : "") : "none"}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -142,7 +146,8 @@ function BudgetsCard({ data, admin, onSaved }: { data: UsageReport; admin: boole
           Daily token budgets {!b.licensed && <Lock className="size-4 text-muted-foreground" />}
         </CardTitle>
         <CardDescription>
-          A task that would start over a budget doesn't start, and a running task stops at what is left (UTC days).
+          A task that would start over a budget doesn't start, and a running task stops at what is left (UTC days). A quarter of what is left, at most 500k
+          tokens, is kept for the review of the change.
           {!b.licensed && " Budgets need a Divmora licence with the budgets feature."}
         </CardDescription>
       </CardHeader>

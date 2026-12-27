@@ -189,6 +189,25 @@ func toolOut(id, name, out string, isErr bool, ms int) map[string]any {
 	return map[string]any{"tool": map[string]any{"id": id, "name": name, "output": out, "is_error": isErr, "duration_ms": ms}}
 }
 
+func phase(name string, m map[string]any) map[string]any {
+	m["phase"] = name
+	return m
+}
+
+// devChangeReview is zenith's review of the "done" task: after the first
+// round, or after the second.
+func devChangeReview(second bool) protocol.Review {
+	rv := protocol.Review{Status: protocol.ReviewCompleted, Model: "anthropic:claude-sonnet-5-5", Rounds: 1, Remarks: []protocol.ReviewRemark{
+		{ID: "R1", Kind: protocol.RemarkBug, Severity: protocol.SeverityHigh, Title: "The liveness probe still calls the removed /ping route", Path: "deploy/k8s/deployment.yaml", Line: 41, Round: 1,
+			Detail: "`GET /ping` now returns 404, so Kubernetes restarts every pod after three failed probes. Point the probe at `/healthz`."},
+		{ID: "R2", Kind: protocol.RemarkCheckGap, Severity: protocol.SeverityLow, Title: "No test covers the version in the response", Path: "internal/http/health.go", Line: 12, Round: 1,
+			Detail: "The task asked for a test. The one that was added only checks the status code, not `version`."}}}
+	if second {
+		rv.Rounds, rv.SentBack, rv.Remarks[0].Resolved = 2, 1, true
+	}
+	return rv
+}
+
 // devFindings fills the Findings page: one of each status.
 func devFindings(ctx context.Context, st *store.Memory, api, web store.Repo) {
 	add := func(r store.Repo, ago time.Duration, persona string, f protocol.Finding) string {
@@ -337,13 +356,29 @@ var scripts = map[string]executortest.Script{
 			devEvent(11, "tool_result", toolOut("t4", "run_command", "ok  \tgithub.com/acme/payments-api/internal/http\t0.412s", false, 5230)),
 			devEvent(12, "usage", map[string]any{"usage": map[string]any{"input_tokens": 41230, "output_tokens": 2210, "model_calls": 6}}),
 			devEvent(13, "check", map[string]any{"check": map[string]any{"command": "go test ./...", "stage": "final", "round": 1, "passed": true, "exit_code": 0, "duration_ms": 9410}}),
-			devEvent(14, "committed", map[string]any{"commit": map[string]any{"sha": "8c41f0e2a9", "branch": "zenith/add-healthz-3f9a1c", "files": []string{"internal/http/health.go", "internal/http/router.go"}}}),
-			devEvent(15, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "done", "task": "Add a /healthz endpoint", "model": "bedrock:qwen.qwen3-coder-next",
+			devEvent(14, "model_call", map[string]any{"phase": "review"}),
+			devEvent(15, "assistant_text", map[string]any{"phase": "review", "text": "The diff removes a route, so I'll check who still calls it."}),
+			devEvent(16, "tool_call", phase("review", tool("r1", "grep", map[string]any{"pattern": "/ping", "path": "."}))),
+			devEvent(17, "tool_result", phase("review", toolOut("r1", "grep", "deploy/k8s/deployment.yaml:41:            path: /ping", false, 25))),
+			devEvent(18, "tool_call", phase("review", tool("r2", "submit_review", map[string]any{"remarks": []any{}}))),
+			devEvent(19, "tool_result", phase("review", toolOut("r2", "submit_review", "ok", false, 1))),
+			devEvent(20, "review", map[string]any{"review": devChangeReview(false)}),
+			devEvent(21, "tool_call", tool("t5", "edit_file", map[string]any{"path": "deploy/k8s/deployment.yaml"})),
+			devEvent(22, "tool_result", toolOut("t5", "edit_file", "Edited deploy/k8s/deployment.yaml.", false, 2)),
+			devEvent(23, "tool_call", phase("review", tool("r3", "read_file", map[string]any{"path": "deploy/k8s/deployment.yaml"}))),
+			devEvent(24, "tool_result", phase("review", toolOut("r3", "read_file", "path: /healthz", false, 2))),
+			devEvent(25, "review", map[string]any{"review": devChangeReview(true)}),
+			devEvent(26, "usage", map[string]any{"usage": map[string]any{"input_tokens": 56430, "output_tokens": 2910, "model_calls": 9,
+				"review": map[string]any{"input_tokens": 15200, "output_tokens": 700, "model_calls": 3, "cost": 0.0581, "currency": "USD"}}}),
+			devEvent(27, "committed", map[string]any{"commit": map[string]any{"sha": "8c41f0e2a9", "branch": "zenith/add-healthz-3f9a1c", "files": []string{"internal/http/health.go", "internal/http/router.go"}}}),
+			devEvent(28, "task_finished", map[string]any{"result": map[string]any{"v": 1, "status": "done", "task": "Add a /healthz endpoint", "model": "bedrock:qwen.qwen3-coder-next",
 				"summary": "Added `GET /healthz`, which returns `{\"status\":\"ok\",\"version\":...}` for load balancer checks, and removed the unused `/ping` route.\n\nVerified with `go test ./...` (all packages pass).",
 				"branch":  "zenith/add-healthz-3f9a1c", "base_sha": "1a2b3c4", "commit_sha": "8c41f0e2a9", "files": []string{"internal/http/health.go", "internal/http/router.go"}, "verified": true,
 				"checks":   []any{map[string]any{"command": "go test ./...", "stage": "final", "round": 1, "passed": true, "exit_code": 0, "duration_ms": 9410}},
 				"warnings": []string{"the summary mentions files that are not in the change or the repository: internal/http/ping.go"},
-				"steps":    6, "usage": map[string]any{"input_tokens": 41230, "output_tokens": 2210, "model_calls": 6}, "limits": map[string]any{}}}),
+				"review":   devChangeReview(true),
+				"steps":    6, "usage": map[string]any{"input_tokens": 56430, "output_tokens": 2910, "model_calls": 9, "cost": 0.0806, "currency": "USD",
+					"review": map[string]any{"input_tokens": 15200, "output_tokens": 700, "model_calls": 3, "cost": 0.0581, "currency": "USD"}}, "limits": map[string]any{}}}),
 		},
 		Diff:   devDiff,
 		Bundle: []byte("bundle"),
