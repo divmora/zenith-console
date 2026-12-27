@@ -325,7 +325,7 @@ func (p *Postgres) FinishTask(ctx context.Context, id string, f Finish) error {
 	tag, err := p.pool.Exec(ctx, `UPDATE tasks SET status = $2, exit_code = $3, error = $4, result = $5::json, branch = $6, commit_sha = $7,
 		diff = $8, diff_truncated = $9, bundle = $10, finished_at = $11,
 		checkpoint = CASE WHEN $2 = 'done' THEN NULL WHEN $12::bytea IS NOT NULL THEN $12::bytea ELSE checkpoint END,
-		resume_action = '', resume_text = '',
+		resume_action = '', resume_text = '', notice_pending = true,
 		model_spec = CASE WHEN $13 THEN $14 ELSE model_spec END,
 		input_tokens = CASE WHEN $13 THEN $15 ELSE input_tokens END,
 		output_tokens = CASE WHEN $13 THEN $16 ELSE output_tokens END,
@@ -350,7 +350,7 @@ func (p *Postgres) FinishTask(ctx context.Context, id string, f Finish) error {
 }
 
 func (p *Postgres) FailStaleTasks(ctx context.Context, before time.Time) (int, error) {
-	tag, err := p.pool.Exec(ctx, `UPDATE tasks SET status = 'error', error = 'the console running this task stopped', finished_at = $2
+	tag, err := p.pool.Exec(ctx, `UPDATE tasks SET status = 'error', error = 'the console running this task stopped', finished_at = $2, notice_pending = true
 		WHERE status = 'running' AND heartbeat_at < $1`, before.UTC(), p.ts())
 	if err != nil {
 		return 0, err
@@ -437,7 +437,7 @@ func (p *Postgres) RequestResume(ctx context.Context, id, action, text, by strin
 		return Task{}, ErrNotFound
 	}
 	t, err := scanTask(p.pool.QueryRow(ctx, `UPDATE tasks SET status = 'queued', resume_action = $2, resume_text = $3, resumed_by = $4,
-		exit_code = NULL, error = '', finished_at = NULL, cancel_requested = false, cancelled_by = ''
+		exit_code = NULL, error = '', finished_at = NULL, cancel_requested = false, cancelled_by = '', notice_pending = false
 		WHERE id = $1 AND status = 'awaiting_approval' AND checkpoint IS NOT NULL RETURNING `+taskCols, id, action, text, by))
 	if errors.Is(err, ErrNotFound) {
 		if _, gerr := p.GetTask(ctx, id); gerr != nil {

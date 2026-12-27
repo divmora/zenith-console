@@ -228,6 +228,10 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusInternalServerError, "could not update your API tokens", "error", err)
 		return
 	}
+	if err := a.store.UpdateSubscriberIdentity(ctx, id.Subject, id.Email, id.Groups, id.Verified); err != nil {
+		fail(http.StatusInternalServerError, "could not update your notifications", "error", err)
+		return
+	}
 	if _, reason := a.roleOf(id); reason != "" {
 		_ = a.store.Audit(ctx, firstNonEmpty(id.Email, id.Subject), "login.denied", "console", map[string]any{"reason": reason})
 		fail(http.StatusForbidden, "your account is not allowed to use this console", "email", id.Email, "why", reason)
@@ -340,6 +344,13 @@ func (a *Auth) roleOf(id identity) (role, reason string) {
 		return "", "not in admin_emails or member_emails (approvers, group and domain rules need a Divmora licence with the sso_rules feature)"
 	}
 	return "", "not allowed by any sign-in rule"
+}
+
+// MayNotify reports whether a person can be sent email: the sign-in rules let
+// them in, and the identity provider says that the address is theirs.
+func (a *Auth) MayNotify(s store.Subscriber) bool {
+	_, reason := a.roleOf(identity{Subject: s.Subject, Email: s.Email, Groups: s.Groups, Verified: s.Verified})
+	return reason == "" && s.Verified && s.Email != ""
 }
 
 // ---- sessions ----

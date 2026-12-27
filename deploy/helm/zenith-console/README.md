@@ -82,12 +82,14 @@ keys. To try the chart without a database of your own, set `postgresql.enabled: 
 | `oidc.adminEmails`, `memberEmails` | `[]` | who signs in; at least one rule is **required** |
 | `oidc.approverEmails`, `adminGroups`, `approverGroups`, `memberGroups`, `memberDomains` | `[]` | need the `sso_rules` licence feature |
 | `oidc.scopes`, `groupsClaim`, `requireEmailVerified` | | as `ZENITH_CONSOLE_OIDC_*` |
+| `smtp.address`, `from`, `username`, `tls` | | mail server (`host:port`) for people's notifications; `tls` is `starttls`, `tls` or `none` |
 | `secret.create`, `secret.existingSecret` | `true`, | use your own Secret; its keys are the variable names (`ZENITH_CONSOLE_DATABASE_URL`, `ZENITH_CONSOLE_OIDC_CLIENT_ID`, `ZENITH_CONSOLE_OIDC_CLIENT_SECRET`, `ZENITH_CONSOLE_SECRET`, `ZENITH_CONSOLE_LICENSE_KEY`, ...) |
 | `secret.databaseUrl` | | **required** unless `postgresql.enabled` |
 | `secret.oidcClientId`, `secret.oidcClientSecret` | | the ID is **required** |
 | `secret.secret` | | 32+ characters, signs the sign-in cookie |
 | `secret.license`, `secret.metricsToken` | | licence key; bearer token for `/metrics` (16+ characters) |
-| `secret.extra` | `{}` | code host tokens, webhook secrets, model API keys |
+| `secret.smtpPassword` | | password for `smtp.username` |
+| `secret.extra` | `{}` | code host tokens, webhook secrets, model API keys, notification channels' addresses (`ZENITH_NOTIFY_<NAME>`) |
 | `serviceAccount.*`, `rbac.create` | `true` | the console's account and its Role in the sandboxes' namespace |
 | `sandboxes.image` | the release's own | zenith image tasks run in |
 | `sandboxes.namespace`, `sandboxes.createNamespace` | release namespace, `false` | where sandboxes run; a namespace of their own is recommended |

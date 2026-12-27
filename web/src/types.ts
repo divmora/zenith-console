@@ -452,6 +452,45 @@ export interface NewAPIToken extends APIToken {
   token: string;
 }
 
+// Notices is what a person or a channel wants to be told.
+export interface Notices {
+  events: string[];
+  summary: "" | "daily" | "weekly"; // of new findings
+  include_title: boolean;
+}
+
+export interface MyNotifications extends Notices {
+  email: string;
+  all_tasks: boolean;
+  problem?: string; // why nothing can be sent
+}
+
+export interface NotificationChannel extends Notices {
+  id: string;
+  name: string;
+  kind: "webhook" | "slack";
+  url_env: string;
+  secret_env?: string;
+  repo_ids: string[]; // empty = all
+  problem?: string; // what keeps it from working
+  created_by: string;
+  created_at: string;
+}
+
+export interface NotificationDelivery {
+  id: string;
+  channel_id?: string;
+  recipient: string;
+  event: string;
+  message: { url: string; task?: { id: string; repo: string }; findings?: { total: number } };
+  status: "queued" | "sent" | "failed";
+  attempts: number;
+  next_attempt_at: string;
+  error?: string;
+  created_at: string;
+  sent_at?: string;
+}
+
 export interface AuditEntry {
   id: number;
   at: string;

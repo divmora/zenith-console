@@ -147,6 +147,27 @@
         }
       }
     },
+    "smtp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string",
+          "pattern": "^(.+:[0-9]+)?$"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^(.*@.*)?$"
+        },
+        "username": {
+          "type": "string"
+        },
+        "tls": {
+          "type": "string",
+          "enum": ["", "starttls", "tls", "none"]
+        }
+      }
+    },
     "secret": {
       "type": "object",
       "additionalProperties": false,
@@ -182,6 +203,9 @@
         "metricsToken": {
           "type": "string",
           "pattern": "^(.{16,})?$"
+        },
+        "smtpPassword": {
+          "type": "string"
         },
         "extra": {
           "type": "object",

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"github.com/divmora/zenith-console/internal/egress"
 	"github.com/divmora/zenith-console/internal/executor"
 	"github.com/divmora/zenith-console/internal/models"
+	"github.com/divmora/zenith-console/internal/notify"
 	"github.com/divmora/zenith-console/internal/server"
 	"github.com/divmora/zenith-console/internal/store"
 	"github.com/divmora/zenith-console/internal/tasks"
@@ -144,8 +146,15 @@ func serve(log *slog.Logger) error {
 			log.Warn("the Kubernetes executor needs a Divmora licence with the kubernetes feature: tasks will not start until one is installed")
 		}
 	}
+	notifier := &notify.Notifier{Store: db, Log: log, Getenv: os.Getenv, PublicURL: cfg.PublicURL, Allowed: a.MayNotify}
+	if m := cfg.SMTP; m.Addr != "" {
+		notifier.Mail = &notify.Mailer{Addr: m.Addr, From: m.From, Username: m.Username, Password: m.Password, TLS: m.TLS}
+		if u, err := url.Parse(cfg.PublicURL); err == nil {
+			notifier.Mail.Hello = u.Hostname()
+		}
+	}
 	runner := &tasks.Runner{
-		Store: db, Lic: lic, Log: log,
+		Store: db, Lic: lic, Log: log, Notifier: notifier,
 		Exec: exec,
 		Cfg: tasks.Config{Image: sb.Image, DefaultModel: sb.DefaultModel, PassEnv: sb.PassEnv,
 			TaskTimeout: sb.TaskTimeout, MaxConcurrency: sb.MaxConcurrency, CloneDepth: sb.CloneDepth, EgressLimited: limit != nil},
@@ -155,12 +164,15 @@ func serve(log *slog.Logger) error {
 	log.Info("sandbox", "executor", exec.Name(), "image", sb.Image, "network", sb.Network, "limit", runner.Limit(), "pass_env", sb.PassEnv, "egress_allow", sb.EgressAllow.String())
 	srv := &server.Server{Store: db, Auth: a, License: lic, Log: log, LicenseFromEnv: cfg.LicenseKey != "", Tasks: runner, Getenv: os.Getenv,
 		PublicURL: cfg.PublicURL, TriggerLabel: cfg.TriggerLabel, Models: runner.Models,
-		Metrics: server.NewMetrics(db, lic), MetricsToken: cfg.MetricsToken}
+		Metrics: server.NewMetrics(db, lic), MetricsToken: cfg.MetricsToken, Notifier: notifier}
 	runner.Observer = srv.Metrics
 	go sweepSessions(ctx, db, log)
 	runnerDone := make(chan struct{})
 	go func() { runner.Run(ctx); close(runnerDone) }()
 	defer func() { <-runnerDone }()
+	notifierDone := make(chan struct{})
+	go func() { notifier.Run(ctx); close(notifierDone) }()
+	defer func() { <-notifierDone }()
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

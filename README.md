@@ -66,6 +66,10 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_KUBE_CACHE_CLAIM` | | A PersistentVolumeClaim in the sandboxes' namespace that keeps what [setup scripts](#repository-environments) prepared. Unset: they run for every task. |
 | `ZENITH_CONSOLE_TRIGGER_LABEL` | | Issue label that starts a task, default `zenith`. |
 | `ZENITH_CONSOLE_METRICS_TOKEN` | | Bearer token for `/metrics` (16+ characters); unset, `/metrics` is off. Needs the `metrics` feature. |
+| `ZENITH_CONSOLE_SMTP_ADDR`, `_SMTP_FROM` | | Mail server (`smtp.example.com:587`) and sender for people's [notifications](#notifications). Unset: no email. |
+| `ZENITH_CONSOLE_SMTP_USERNAME`, `_SMTP_PASSWORD` | | Sign-in at the mail server, when it needs one. |
+| `ZENITH_CONSOLE_SMTP_TLS` | | `starttls` (default), `tls` (default on port 465) or `none`, for an internal relay without sign-in. |
+| `ZENITH_NOTIFY_<NAME>` | | Addresses and secrets that [notification channels](#notifications) name. |
 
 Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 
@@ -116,6 +120,43 @@ curl -s -H "Authorization: Bearer $ZENITH_TOKEN" $ZENITH/api/v1/tasks/<task id> 
 - It expires after 1 to 365 days. **Revoke** stops it at once; admins can revoke everyone's.
 
 The token is shown once; the console stores only its hash. The audit log has the token's name with each action.
+
+### Notifications
+
+The **Notifications** page says who hears about a plan that waits for approval, a task that finished, failed or reached its
+limit, and new findings (a summary at 08:00 UTC, every day or on Mondays, sent only when there are some).
+
+- **People** choose for themselves and get email at the address they sign in with: about the tasks they started in the
+  console, or about all of them. Nobody gets any until they choose. It needs `ZENITH_CONSOLE_SMTP_ADDR` and
+  `_SMTP_FROM`, and an address that the identity provider marks as verified. Email stops when the sign-in rules no longer
+  let the person in; as with API tokens, the console can't see that an account was closed at the identity provider.
+- **Channels** are set up by admins, for all repositories or for some: Slack's incoming webhooks and compatible ones
+  (Mattermost, Rocket.Chat), or a signed webhook for your own tools. A channel names the console's variables that hold
+  the address and the secret (`ZENITH_NOTIFY_<NAME>`, set before you add it); neither is stored.
+
+Messages say what happened, in which repository, who started the task, and link to it. They have no code, plans, results or
+error texts. **Include the first line of the task** adds that line, with credentials that the console recognises hidden.
+Nothing is sent about cancelled tasks, setup tests, and scheduled scans that finish or reach their token limit.
+
+A message that can't be delivered is tried six times over about nine hours. Admins see each delivery of the last 30 days
+with its error on the same page, and can send a failed one again. Tasks never wait for a delivery.
+
+A webhook gets a JSON body, for example:
+
+```json
+{"id": "5b0c…", "created_at": "2026-12-27T09:30:00Z", "text": "A plan for acme/api is waiting for approval",
+ "event": "plan_waiting", "url": "https://zenith.example.com/tasks/8d1f…",
+ "task": {"id": "8d1f…", "repo": "acme/api", "kind": "change", "status": "awaiting_approval", "created_by": "asha@example.com"}}
+```
+
+`event` is `plan_waiting`, `task_done`, `task_failed`, `task_limit`, `new_findings` (with `findings` instead of `task`) or
+`test`. Requests are signed as in [Standard Webhooks](https://www.standardwebhooks.com): `webhook-signature` is `v1,` and the base64
+HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`. The key is the secret itself, or the decoded rest of one that
+starts with `whsec_`, the form that the Standard Webhooks libraries expect. Refuse old timestamps, and ignore an ID you already
+have: a message can come twice. Answer with a 2xx status within 30 seconds; redirects are not followed.
+
+Through the API, with a sign-in: `GET` and `PUT /api/v1/notifications` (your own), `/api/v1/notification-channels` and
+`GET /api/v1/notification-deliveries` (admins).
 
 ### Repository environments
 

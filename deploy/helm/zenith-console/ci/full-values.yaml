@@ -18,7 +18,13 @@ oidc:
   memberDomains: [example.com]
   groupsClaim: roles
   requireEmailVerified: false
+smtp:
+  address: smtp.example.com:587
+  from: Zenith <zenith@example.com>
+  username: zenith
+  tls: starttls
 secret:
+  smtpPassword: ci-only-smtp-password
   databaseUrl: postgres://console:secret@db.example.com:5432/console?sslmode=require
   secret: ci-only-secret-0123456789abcdef0123456789
   oidcClientId: client-id

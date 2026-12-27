@@ -51,6 +51,8 @@ type Config struct {
 	TriggerLabel string
 	// MetricsToken is the bearer token for /metrics ("" = off).
 	MetricsToken string
+	// SMTP is the mail server for notifications.
+	SMTP SMTP
 }
 
 // Kube configures the Kubernetes executor.
@@ -261,6 +263,10 @@ func Load(getenv func(string) string) (*Config, error) {
 				*dst = n
 			}
 		}
+	}
+	var err error
+	if c.SMTP, err = smtp(get); err != nil {
+		errs = append(errs, err)
 	}
 	if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
 		errs = append(errs, errors.New(Prefix+"METRICS_TOKEN must be at least 16 characters"))

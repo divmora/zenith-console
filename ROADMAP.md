@@ -41,6 +41,8 @@ Milestones from [docs/DESIGN.md](docs/DESIGN.md#7-milestones). Remove items once
   between tasks) and variables, secret ones by name, per repository.
 - [x] **API tokens**: personal and service tokens with scopes, a limit to chosen repositories and an expiry date, named in
   the audit log.
+- [x] **Notifications**: waiting plans, ended tasks and summaries of new findings, by email for each person and to Slack-compatible
+  or signed webhook channels per repository, with retries and a list of deliveries.
 - [ ] **Later**: a model proxy (pass-through per provider, Bedrock re-signed) so model keys never enter sandboxes.
 - [ ] **C6 Release**: docs site and the licence-portal product (done); Zoho items (when the first customer needs
   them); the 0.1.0 release and its image.
