@@ -71,12 +71,8 @@ func (r *Runner) postComment(parent context.Context, t store.Task, kind string) 
 		r.Log.Warn("comment on issue", "task", t.ID, "error", err)
 		return
 	}
-	client := r.Hosts
-	if client == nil {
-		client = hosts.New()
-	}
 	issue := hosts.Issue{Host: g.host, RepoPath: t.RepoPath, ProjectID: t.ProjectID, Number: t.IssueNumber}
-	if err := client.Comment(ctx, g.token, issue, body); err != nil {
+	if err := r.hostClient().Comment(ctx, g.token, issue, body); err != nil {
 		r.Log.Warn("comment on issue", "task", t.ID, "issue", t.IssueNumber, "error", redactToken(err.Error(), g))
 	}
 }

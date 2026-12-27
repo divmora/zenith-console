@@ -1,10 +1,11 @@
 // Package hosts talks to code host APIs (GitHub and GitLab) for what the
-// console itself does there: commenting on issues and checking who may
-// start a task. Pushing and pull requests stay with `zenith publish`.
+// console itself does there: commenting, checking who may start a task, and
+// following pull requests and their CI. Pushing and pull requests stay with `zenith publish`.
 package hosts
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,9 @@ func New() *Client {
 	}}
 }
 
+// maxAnswer bounds an API answer: a list of workflow runs takes megabytes.
+const maxAnswer = 16 << 20
+
 // Error is a failed API call.
 type Error struct {
 	Status int
@@ -80,7 +84,7 @@ func (c *Client) do(ctx context.Context, method, u, token string, in, out any) e
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		msg := strings.TrimSpace(string(data))
 		if len(msg) > 300 {
@@ -152,6 +156,8 @@ func (c *Client) GitLabAccess(ctx context.Context, token string, h store.Host, p
 type PullRequest struct {
 	State    string // store.PROpen, PRMerged or PRClosed
 	MergedAt time.Time
+	HeadSHA  string
+	pipeline *pipeline // GitLab: the newest one
 }
 
 // PullRequest looks up pull request number of the repository.
@@ -167,6 +173,11 @@ func (c *Client) PullRequest(ctx context.Context, token string, h store.Host, re
 	var p struct {
 		State    string     `json:"state"` // GitHub: open, closed; GitLab: opened, locked, closed, merged
 		MergedAt *time.Time `json:"merged_at"`
+		Head     struct {
+			SHA string `json:"sha"`
+		} `json:"head"` // GitHub
+		SHA          string    `json:"sha"` // GitLab
+		HeadPipeline *pipeline `json:"head_pipeline"`
 	}
 	if err := c.do(ctx, "GET", u, token, nil, &p); err != nil {
 		return PullRequest{}, err
@@ -181,5 +192,5 @@ func (c *Client) PullRequest(ctx context.Context, token string, h store.Host, re
 	case p.State == "":
 		return PullRequest{}, errors.New("hosts: the answer names no pull request state")
 	}
-	return PullRequest{State: store.PROpen}, nil
+	return PullRequest{State: store.PROpen, HeadSHA: cmp.Or(p.Head.SHA, p.SHA), pipeline: p.HeadPipeline}, nil
 }

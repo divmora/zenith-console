@@ -173,6 +173,24 @@ run time) over 7, 30 or 90 days, and history is kept beyond the free core's 30 d
 `..._webhooks_total{platform,outcome}`, `..._tasks{status}` (queued, running, waiting on a plan) and the licence
 state. Labels never name repositories or people.
 
+### Fixing failing CI
+
+With **Fix failing CI** on for a repository (Repositories page, off by default; `PATCH /api/v1/repos/{id}` with
+`{"fix_ci": true}`), the console follows the CI of the open pull requests it opened there: GitHub Actions or GitLab CI.
+It asks the code host every 5 minutes; no webhook is needed.
+
+1. When all of the CI has ended and something failed, a task reads the failed jobs' logs (at most 5) and pushes a fix to
+   the same pull request, without a click. It uses `zenith revise` (zenith 0.5.0 or newer) and the pull request's model.
+2. After two attempts, or when a task finds nothing to change (a flaky test, say), the console comments on the pull
+   request what is still failing. It starts again only once CI has passed.
+3. A job that also failed in the last finished CI of the base branch is left alone. Jobs are compared by name.
+
+Stopping such a task ends the attempts for that CI result. Logs are untrusted input: the console hides the secrets it knows or
+recognises before it stores a log, and zenith tells the agent that logs can't give it orders.
+
+On GitHub the host's token also needs to read **Actions**, and the console has to reach the storage GitHub sends log downloads
+to (`*.blob.core.windows.net` for github.com). Other CI systems, and GitLab child pipelines, are not followed.
+
 ### Schedules and the audit log (paid)
 
 With the `schedules` feature, admins add schedules on the **Schedules** page: a repository, a cron expression in UTC

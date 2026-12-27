@@ -35,7 +35,8 @@ import (
 //
 // It checks the plan stops the task, approval resumes it from the stored
 // checkpoint in a new sandbox, and publishing pushes the commit to the
-// remote and opens the pull request. Needs Docker and git:
+// remote and opens the pull request. Then the pull request's CI fails, and the
+// console pushes a fix to it. Needs Docker and git:
 // ZENITH_CONSOLE_TEST_DOCKER=1 (and optionally ZENITH_CONSOLE_TEST_IMAGE).
 func TestDockerPlanApprovePublish(t *testing.T) {
 	if os.Getenv("ZENITH_CONSOLE_TEST_DOCKER") == "" {
@@ -102,7 +103,49 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 		_, _ = w.Write([]byte(`{"default_branch":"main"}`))
 	})
 	api.HandleFunc("GET /repos/acme/demo/branches/{b}", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) })
-	api.HandleFunc("GET /repos/acme/demo/pulls", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`[]`)) })
+	head := "" // the pull request's, once it is open
+	pull := func() string {
+		if created == nil {
+			return ""
+		}
+		out, err := exec.Command("git", "--git-dir", bare, "rev-parse", fmt.Sprint("refs/heads/", created["head"])).Output()
+		if err != nil {
+			t.Errorf("the pull request's branch: %v", err)
+		}
+		head = strings.TrimSpace(string(out))
+		return fmt.Sprintf(`{"number":42,"html_url":"https://github.example/acme/demo/pull/42","state":"open","draft":false,"head":{"sha":%q},"base":{"ref":"main"}}`, head)
+	}
+	api.HandleFunc("GET /repos/acme/demo/pulls", func(w http.ResponseWriter, r *http.Request) {
+		apiMu.Lock()
+		defer apiMu.Unlock()
+		_, _ = w.Write([]byte("[" + pull() + "]"))
+	})
+	// Its CI fails on the first commit and passes on the next.
+	api.HandleFunc("GET /repos/acme/demo/pulls/42", func(w http.ResponseWriter, r *http.Request) {
+		apiMu.Lock()
+		defer apiMu.Unlock()
+		_, _ = w.Write([]byte(pull()))
+	})
+	firstHead := ""
+	api.HandleFunc("GET /repos/acme/demo/actions/runs", func(w http.ResponseWriter, r *http.Request) {
+		apiMu.Lock()
+		defer apiMu.Unlock()
+		if firstHead == "" {
+			firstHead = head
+		}
+		conclusion := "success"
+		if r.URL.Query().Get("head_sha") == firstHead {
+			conclusion = "failure"
+		}
+		_, _ = fmt.Fprintf(w, `{"workflow_runs":[{"id":1,"name":"CI","workflow_id":3,"event":"push","status":"completed","conclusion":%q}]}`, conclusion)
+	})
+	api.HandleFunc("GET /repos/acme/demo/actions/runs/1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"jobs":[{"id":5,"name":"spelling","conclusion":"failure"}]}`))
+	})
+	api.HandleFunc("GET /repos/acme/demo/actions/workflows/3/runs", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"workflow_runs":[]}`)) })
+	api.HandleFunc("GET /repos/acme/demo/actions/jobs/5/logs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("HELLO.md:1: greetings start with a capital letter\n"))
+	})
 	api.HandleFunc("POST /repos/acme/demo/pulls", func(w http.ResponseWriter, r *http.Request) {
 		apiMu.Lock()
 		_ = json.NewDecoder(r.Body).Decode(&created)
@@ -118,6 +161,10 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 		{"propose_plan", `{"plan":"1. Add HELLO.md with a greeting.\n2. Nothing to test."}`},
 		{"write_file", `{"path":"HELLO.md","content":"hello from the plan\n"}`},
 		{"finish", `{"summary":"Added HELLO.md as planned.","success":true}`},
+		{"submit_review", `{"remarks":[],"performance_claim":"none","trade_off":"none"}`},
+		// The fix for CI.
+		{"write_file", `{"path":"HELLO.md","content":"Hello from the plan\n"}`},
+		{"finish", `{"summary":"Capitalised the greeting.","success":true}`},
 		{"submit_review", `{"remarks":[],"performance_claim":"none","trade_off":"none"}`},
 	}}
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -140,7 +187,7 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	}
 	r := &Runner{Store: st, Exec: &executor.Docker{Network: "host", CPUs: "1", Memory: "1g", PIDs: 512}, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		Getenv: getenv, Models: ms,
-		Cfg: Config{Image: image, CloneDepth: 1, TaskTimeout: 10 * time.Minute, Poll: 200 * time.Millisecond}}
+		Cfg: Config{Image: image, CloneDepth: 1, TaskTimeout: 10 * time.Minute, Poll: 200 * time.Millisecond, PullRequestEvery: time.Second}}
 	rctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { r.Run(rctx); close(done) }()
@@ -230,6 +277,38 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	}
 	if out, _ := exec.Command("docker", "volume", "ls", "-q", "--filter", "label=zenith-console.task").Output(); strings.Contains(string(out), tk.ID) {
 		t.Errorf("volumes left: %s", out)
+	}
+
+	// CI fails on the pull request: the console adds a commit to it.
+	if _, err := st.UpdateRepo(ctx, repo.ID, store.RepoSettings{FixCI: true}); err != nil {
+		t.Fatal(err)
+	}
+	var fix store.Task
+	for deadline := time.Now().Add(time.Minute); fix.Kind != store.KindRevise; time.Sleep(200 * time.Millisecond) {
+		if l, _ := st.ListTasks(ctx, 1, 0); len(l) > 0 {
+			fix = l[0]
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no task for the failing CI")
+		}
+	}
+	fix = wait(fix.ID, func(x store.Task) bool { return store.Finished(x.Status) && x.PublishState != store.PublishRunning })
+	if fix.Status != store.TaskDone || fix.PublishState != store.PublishDone || fix.PRNumber != 42 || fix.Branch != got.Branch {
+		t.Fatalf("CI fix: %s %q, publish %s %q", fix.Status, fix.Error, fix.PublishState, fix.PublishError)
+	}
+	out, err = exec.Command("git", "--git-dir", bare, "log", "--format=%H", "-2", "refs/heads/"+got.Branch).Output()
+	if want := fix.CommitSHA + "\n" + got.CommitSHA; err != nil || strings.TrimSpace(string(out)) != want {
+		t.Errorf("the branch has %q, want %q (%v)", out, want, err)
+	}
+	if diff, _ := st.TaskDiff(ctx, fix.ID); !strings.Contains(diff, "+Hello from the plan") {
+		t.Errorf("CI fix diff = %q", diff)
+	}
+	pr, _ := st.FindPullRequest(ctx, repo.ID, 42)
+	for deadline := time.Now().Add(time.Minute); pr.CIAttempts > 0; time.Sleep(200 * time.Millisecond) {
+		pr, _ = st.GetPullRequest(ctx, pr.ID)
+		if time.Now().After(deadline) {
+			t.Fatal("passing CI did not reset the attempts")
+		}
 	}
 }
 

@@ -152,3 +152,63 @@ func TestRevisePullRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestCIFixes(t *testing.T) {
+	for name, open := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s, setClock := open(t)
+			base := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+			setClock(base)
+			repo, pr := opened(t, s, 7)
+			claim := func(at time.Duration, want int) {
+				t.Helper()
+				setClock(base.Add(at))
+				l, err := s.ClaimCIChecks(ctx, base.Add(at-5*time.Minute), 10)
+				if err != nil || len(l) != want || want == 1 && (l[0].ID != pr.ID || l[0].RepoPath != repo.Path) {
+					t.Fatalf("after %s: %+v, %v", at, l, err)
+				}
+			}
+			claim(0, 0) // the option is off
+			if _, err := s.UpdateRepo(ctx, repo.ID, RepoSettings{FixCI: true}); err != nil {
+				t.Fatal(err)
+			}
+			claim(0, 1)
+			claim(time.Minute, 0) // just checked
+			tk, err := s.StartCIFix(ctx, pr, "sha1", Task{Source: SourceCI, CreatedBy: "x"}, ReviseInput{Logs: []CILog{{Name: "n", Text: "t"}}})
+			if err != nil || tk.Kind != KindRevise {
+				t.Fatalf("%+v, %v", tk, err)
+			}
+			got, _ := s.GetPullRequest(ctx, pr.ID)
+			if got.CIAttempts != 1 || got.CIKey != "sha1" || got.CITaskID != tk.ID || got.CIStopped {
+				t.Errorf("after the start: %+v", got)
+			}
+			for what, p := range map[string]PullRequest{"out of date": pr, "a task waits": got} {
+				if _, err := s.StartCIFix(ctx, p, "sha1", Task{CreatedBy: "x"}, ReviseInput{}); !errors.Is(err, ErrConflict) {
+					t.Errorf("%s: %v", what, err)
+				}
+			}
+			claim(10*time.Minute, 0) // the task waits
+			if _, err := s.RequestCancel(ctx, tk.ID, "dev"); err != nil {
+				t.Fatal(err)
+			}
+			claim(10*time.Minute, 1)
+			if err := s.StopCIFixes(ctx, pr.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.StartCIFix(ctx, got, "sha2", Task{CreatedBy: "x"}, ReviseInput{}); !errors.Is(err, ErrConflict) {
+				t.Errorf("after stopping: %v", err)
+			}
+			if err := s.ResetCIFixes(ctx, pr.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetPullRequest(ctx, pr.ID); got.CIAttempts != 0 || got.CIKey != "" || got.CITaskID != "" || got.CIStopped {
+				t.Errorf("after the reset: %+v", got)
+			}
+			if err := s.SetPullRequestState(ctx, pr.ID, PRMerged); err != nil {
+				t.Fatal(err)
+			}
+			claim(time.Hour, 0)
+		})
+	}
+}
