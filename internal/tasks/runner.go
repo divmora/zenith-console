@@ -65,7 +65,8 @@ const (
 // Observer hears about finished work, for metrics. Its methods must be
 // quick and safe to call from several goroutines.
 type Observer interface {
-	// TaskFinished: a run ended with status after ran; usage may be nil.
+	// TaskFinished: a run ended with status after ran; usage is what this
+	// run added to the task's, and may be nil.
 	TaskFinished(status string, ran time.Duration, usage *store.TaskUsage)
 	// Published: a pull request opened (ok) or publishing failed.
 	Published(ok bool)
@@ -306,7 +307,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 			if t.StartedAt != nil {
 				ran = r.Now().Sub(*t.StartedAt)
 			}
-			r.Observer.TaskFinished(f.Status, ran, f.Usage)
+			r.Observer.TaskFinished(f.Status, ran, runUsage(t, f.Usage))
 		}
 	}
 	fail := func(format string, args ...any) {
@@ -764,6 +765,23 @@ func usage(res protocol.Result) *store.TaskUsage {
 		u.ReviewTokens, u.ReviewCostUSD = int64(rv.Total()), costUSD(*rv)
 	}
 	return u
+}
+
+// runUsage is what one run added to its task: total is zenith's count for
+// the whole task, and t, as claimed, has the count of the runs before it.
+func runUsage(t store.Task, total *store.TaskUsage) *store.TaskUsage {
+	if total == nil {
+		return nil
+	}
+	u := *total
+	u.InputTokens = max(u.InputTokens-t.InputTokens, 0)
+	u.OutputTokens = max(u.OutputTokens-t.OutputTokens, 0)
+	u.CachedTokens = max(u.CachedTokens-t.CachedTokens, 0)
+	u.ModelCalls = max(u.ModelCalls-t.ModelCalls, 0)
+	u.CostUSD = max(u.CostUSD-t.CostUSD, 0)
+	u.ReviewTokens = max(u.ReviewTokens-t.ReviewTokens, 0)
+	u.ReviewCostUSD = max(u.ReviewCostUSD-t.ReviewCostUSD, 0)
+	return &u
 }
 
 // costUSD is the cost zenith worked out at the prices it was given. When
