@@ -16,6 +16,7 @@ type memTask struct {
 	diff       *string
 	bundle     []byte
 	checkpoint []byte
+	revise     *ReviseInput
 }
 
 func (m *Memory) initTasks() {
@@ -117,6 +118,19 @@ func (m *Memory) ListRepos(context.Context) ([]Repo, error) {
 	return out, nil
 }
 
+func (m *Memory) UpdateRepo(_ context.Context, id string, s RepoSettings) (Repo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	r, ok := m.repos[id]
+	if !ok {
+		return Repo{}, ErrNotFound
+	}
+	r.RepoSettings = s
+	m.repos[id] = r
+	return r, nil
+}
+
 func (m *Memory) DeleteRepo(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -135,9 +149,14 @@ func (m *Memory) DeleteRepo(_ context.Context, id string) error {
 			delete(m.findings, fid)
 		}
 	}
+	for pid, p := range m.pulls {
+		if p.RepoID == id {
+			delete(m.pulls, pid)
+		}
+	}
 	for _, t := range m.tasks {
 		if t.RepoID == id {
-			t.RepoID, t.FindingID = "", ""
+			t.RepoID, t.FindingID, t.PullRequestID = "", "", ""
 		}
 	}
 	return nil
@@ -213,8 +232,7 @@ func (m *Memory) ClaimTask(_ context.Context, runner, image string, limit int) (
 		return nil, nil
 	}
 	for _, t := range m.sorted() {
-		if t.Status == TaskQueued {
-			now := m.now().UTC()
+		if now := m.now().UTC(); t.Status == TaskQueued && !m.revising(t) && (t.StartAfter == nil || !t.StartAfter.After(now)) {
 			t.Status, t.Runner, t.Image, t.StartedAt, t.HeartbeatAt = TaskRunning, runner, image, &now, &now
 			v := m.view(t)
 			return &v, nil
@@ -281,6 +299,9 @@ func (m *Memory) FinishTask(_ context.Context, id string, f Finish) error {
 	t.ResumeAction, t.ResumeText = "", ""
 	if u := f.Usage; u != nil {
 		t.ModelSpec, t.InputTokens, t.OutputTokens, t.CachedTokens, t.ModelCalls, t.CostUSD = u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD
+	}
+	if f.Publish {
+		t.PublishState, t.PublishStartedAt, t.PublishedBy = PublishRunning, &now, t.CreatedBy
 	}
 	return nil
 }
@@ -353,6 +374,7 @@ func (m *Memory) FinishPublish(_ context.Context, id string, o PublishOutcome) e
 	}
 	now := m.now().UTC()
 	t.PublishState, t.PublishError, t.PRURL, t.PRNumber, t.PRDraft, t.PublishedAt = PublishDone, "", o.URL, o.Number, o.Draft, &now
+	m.addPullRequest(t)
 	return nil
 }
 
@@ -636,7 +658,7 @@ func addDay(s *DayStat, t Task) {
 	default:
 		s.Failed++
 	}
-	if t.PublishState == PublishDone {
+	if t.PublishState == PublishDone && t.Kind != KindRevise {
 		s.Published++
 	}
 	s.InputTokens += t.InputTokens

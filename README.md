@@ -186,18 +186,38 @@ The audit log records every sign-in and change; with the `audit` feature admins 
 
 Give a host a webhook secret (the name of another environment variable holding 16+ random characters) and the
 Repositories page shows its webhook URL. Add it to the repository, organisation or group:
-- GitHub: content type `application/json`, the secret, events **Issues** and **Issue comments**.
+- GitHub: content type `application/json`, the secret, events **Issues**, **Issue comments** and **Pull request reviews**.
 - GitLab: the secret as **Secret token**, triggers **Issues events** and **Comments**.
 
 Then:
 - add the `zenith` label to an issue (`ZENITH_CONSOLE_TRIGGER_LABEL` changes it): the issue is the task;
 - or comment `/zenith <what to do>`, `/zenith plan <what to do>` (plan review first) or `/zenith sentinel` (a persona).
   Comments count only from people with write access (GitHub: owner, member or collaborator; GitLab: developer or
-  above); labels need triage/reporter access anyway. Pull requests and bots are ignored.
+  above); labels need triage/reporter access anyway. Bots are ignored.
 
 The console comments on the issue when the task starts, when it finishes or proposes a plan, and when its pull request
 opens. Approving plans and opening the pull request happen in the console. Issue text is written by whoever can open
 issues: it becomes the agent's task, so only allow repositories whose issues you trust that far.
+
+### From review comments
+
+On a pull request that the console opened, ask for a change with a comment that starts with `/zenith`: on a line of the
+code, in the text of a review, or in the conversation. Zenith works on the pull request's branch, adds a commit and
+replies to each comment with what it changed, or why it changed nothing. It uses the same webhook; a GitHub webhook made
+for issues only needs the **Pull request reviews** event as well.
+
+- The comments of one review become one task. It starts 10 seconds after the last comment, and comments of the same
+  person that come before it starts join it. Tasks on one pull request run one after the other.
+- A reply in a thread takes the thread along: `/zenith` alone, under someone's (or a review bot's) comment, means "do this".
+- Only people who can push to the repository can ask (GitLab: developer or above). Bots and GitLab's internal comments
+  are ignored, and so are pull requests that the console didn't open or that are closed.
+- **Act on every review comment**, an option of each repository on the Repositories page, drops the need for `/zenith` on
+  new comments on the code and on the text of a review that requests changes. Replies and the conversation still need it.
+- The commit is pushed without another click, also when zenith could not verify it (the reply says so). There is no plan
+  review here. A commit with lines that look like credentials isn't pushed until someone checks it in the console. If
+  someone pushed to the branch meanwhile, nothing is pushed: comment again.
+- It needs zenith 0.5.0 or newer. The host's token needs to write pull request comments (GitHub: **Pull requests**
+  read and write, and **Issues** for reactions in the conversation).
 
 Who decides: the task's author, or an approver or admin, approves plans and publishes. Approvers need a licence with
 `sso_rules`; without one, authors and admins do.

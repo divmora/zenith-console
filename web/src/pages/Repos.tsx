@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, Trash2, XCircle } from "lucide-react";
-import { del, get, post } from "@/api";
+import { del, get, patch, post } from "@/api";
 import { useMe } from "@/App";
 import { Empty, ErrorNote, Field, PageHeader, Select } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -119,6 +119,7 @@ export default function ReposPage() {
                   <TableHead>Repository</TableHead>
                   <TableHead>Default branch</TableHead>
                   <TableHead>Host</TableHead>
+                  <TableHead>Options</TableHead>
                   {admin && <TableHead className="w-10" />}
                 </TableRow>
               </TableHeader>
@@ -128,6 +129,24 @@ export default function ReposPage() {
                     <TableCell className="font-mono text-xs">{r.path}</TableCell>
                     <TableCell className="font-mono text-xs">{r.default_branch}</TableCell>
                     <TableCell className="text-xs">{hostName(r.host_id)}</TableCell>
+                    <TableCell className="space-y-1 text-xs">
+                      <RepoOption
+                        checked={r.fix_ci}
+                        disabled={!admin}
+                        title="When CI fails on a pull request the console opened, start a task that fixes it on the same branch: at most two tries."
+                        onChange={(v) => run(() => patch("/api/v1/repos/" + r.id, { fix_ci: v }))}
+                      >
+                        Fix failing CI
+                      </RepoOption>
+                      <RepoOption
+                        checked={r.all_review_comments}
+                        disabled={!admin}
+                        title="Every new review comment on the code of a pull request the console opened starts a task, from people with write access. When off, only comments that start with /zenith do."
+                        onChange={(v) => run(() => patch("/api/v1/repos/" + r.id, { all_review_comments: v }))}
+                      >
+                        Act on every review comment
+                      </RepoOption>
+                    </TableCell>
                     {admin && (
                       <TableCell>
                         <Button
@@ -157,15 +176,28 @@ export default function ReposPage() {
   );
 }
 
+function RepoOption({ checked, disabled, title, onChange, children }: { checked: boolean; disabled: boolean; title: string; onChange: (v: boolean) => void; children: ReactNode }) {
+  return (
+    <label className="flex items-center gap-2" title={title}>
+      <input type="checkbox" className="size-4 accent-primary" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      {children}
+    </label>
+  );
+}
+
 function WebhookHelp({ hosts }: { hosts: Host[] }) {
   return (
     <div className="space-y-3 rounded-md border bg-muted/40 p-3 text-sm">
-      <p className="font-medium">Start tasks from issues</p>
+      <p className="font-medium">Start tasks from issues and review comments</p>
       <p className="text-muted-foreground">
         Add the webhook below to each repository (or organisation / group), with the secret from the named variable. Then add
         the <code>{hosts[0].trigger_label ?? "zenith"}</code> label to an issue, or comment <code>/zenith what to do</code>{" "}
         (<code>/zenith plan …</code> to review a plan first, <code>/zenith sentinel</code> for a persona). Only people with
         write access can start a task. The console comments on the issue as the task goes.
+      </p>
+      <p className="text-muted-foreground">
+        On a pull request the console opened, a comment that starts with <code>/zenith</code> asks for a change there: Zenith
+        adds a commit and replies.
       </p>
       {hosts
         .filter((h) => h.webhook_url)
@@ -186,7 +218,7 @@ function WebhookHelp({ hosts }: { hosts: Host[] }) {
             <Input readOnly value={h.webhook_url} className="font-mono text-xs" onFocus={(e) => e.target.select()} />
             <p className="text-xs text-muted-foreground">
               {h.platform === "github"
-                ? "GitHub: content type application/json; events: Issues and Issue comments."
+                ? "GitHub: content type application/json; events: Issues, Issue comments and Pull request reviews."
                 : "GitLab: trigger on Issues events and Comments; put the secret in Secret token."}
             </p>
           </div>

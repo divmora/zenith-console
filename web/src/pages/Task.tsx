@@ -27,7 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { duration, shortSHA, tokens, usd, when } from "@/format";
-import type { Check, Result, Task, ZenithEvent } from "@/types";
+import type { Check, HandledComment, Result, Task, ZenithEvent } from "@/types";
 import { taskTitle } from "./Tasks";
 
 const finishedStatuses = new Set(["done", "failed", "budget_exceeded", "awaiting_approval", "usage_error", "cancelled", "error"]);
@@ -134,6 +134,11 @@ export default function TaskPage() {
                 </>
               ) : null}
             </span>
+            {task.kind === "revise" && task.pr_url && (
+              <a href={task.pr_url} target="_blank" rel="noreferrer noopener" className="text-primary hover:underline">
+                pull request #{task.pr_number}
+              </a>
+            )}
             {task.finding_id && (
               <Link to={"/findings/" + task.finding_id} className="text-primary hover:underline">
                 the finding
@@ -265,6 +270,7 @@ function PublishCard({ task, canDecide, privileged, onStarted }: { task: Task; c
   const [allowSecrets, setAllowSecrets] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const revise = task.kind === "revise";
   const secrets = (task.result?.secret_findings?.length ?? 0) > 0;
 
   if (task.publish_state === "done" && task.pr_url) {
@@ -275,14 +281,14 @@ function PublishCard({ task, canDecide, privileged, onStarted }: { task: Task; c
           Pull request #{task.pr_number}
         </a>
         {task.pr_draft && <span className="rounded-full border px-2 py-0.5 text-xs">draft</span>}
-        <span className="text-muted-foreground">opened by {task.published_by}</span>
+        <span className="text-muted-foreground">{revise ? "updated" : "opened"} by {task.published_by?.replace(/^(github|gitlab):/, "@")}</span>
       </div>
     );
   }
   if (task.publish_state === "running") {
     return (
       <div className="mb-6 flex items-center gap-2 rounded-lg border px-4 py-3 text-sm text-muted-foreground">
-        <Loader2 className="size-4 animate-spin" /> Pushing the branch and opening the pull request…
+        <Loader2 className="size-4 animate-spin" /> {revise ? "Pushing the commit to the pull request…" : "Pushing the branch and opening the pull request…"}
       </div>
     );
   }
@@ -300,24 +306,28 @@ function PublishCard({ task, canDecide, privileged, onStarted }: { task: Task; c
   return (
     <Card className="mb-6">
       <CardContent className="space-y-3 text-sm">
-        {task.publish_state === "failed" && <ErrorNote error={"Opening the pull request failed: " + task.publish_error} />}
+        {task.publish_state === "failed" && <ErrorNote error={(revise ? "Updating" : "Opening") + " the pull request failed: " + task.publish_error} />}
         <ErrorNote error={error} />
         <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-64 flex-1 space-y-1.5">
-            <label htmlFor="pr-title" className="text-sm font-medium">
-              Pull request title
-            </label>
-            <Input id="pr-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Leave empty to use the task" maxLength={250} />
-          </div>
-          <label className="flex h-9 items-center gap-2">
-            <input type="checkbox" className="size-4 accent-primary" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
-            Draft
-          </label>
+          {!revise && (
+            <>
+              <div className="min-w-64 flex-1 space-y-1.5">
+                <label htmlFor="pr-title" className="text-sm font-medium">
+                  Pull request title
+                </label>
+                <Input id="pr-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Leave empty to use the task" maxLength={250} />
+              </div>
+              <label className="flex h-9 items-center gap-2">
+                <input type="checkbox" className="size-4 accent-primary" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
+                Draft
+              </label>
+            </>
+          )}
           <Button onClick={publish} disabled={busy || (secrets && !allowSecrets)}>
-            <GitPullRequest /> Open pull request
+            <GitPullRequest /> {revise ? "Update pull request" : "Open pull request"}
           </Button>
         </div>
-        {task.result?.verified === false && <p className="text-xs text-muted-foreground">zenith could not verify this change, so it opens as a draft unless you untick it.</p>}
+        {!revise && task.result?.verified === false && <p className="text-xs text-muted-foreground">zenith could not verify this change, so it opens as a draft unless you untick it.</p>}
         {secrets &&
           (privileged ? (
             <label className="flex items-center gap-2 text-destructive">
@@ -328,7 +338,7 @@ function PublishCard({ task, canDecide, privileged, onStarted }: { task: Task; c
             <p className="text-destructive">The commit adds lines that look like credentials: an approver or admin has to check them before it can be published.</p>
           ))}
         <p className="text-xs text-muted-foreground">
-          Pushes <code>{task.branch}</code> and opens a pull request against <code>{task.base_branch}</code> with the code host's token. The agent is not involved.
+          Pushes <code>{task.branch}</code> {revise ? "to its pull request" : <>and opens a pull request against <code>{task.base_branch}</code></>} with the code host's token. The agent is not involved.
         </p>
       </CardContent>
     </Card>
@@ -346,6 +356,36 @@ function TabButton({ active, children, ...props }: { active: boolean; children: 
     >
       {children}
     </button>
+  );
+}
+
+const outcomes = { changed: "Changed", not_changed: "Not changed", unanswered: "No answer" };
+
+// ReviewComments lists what the agent did about each review comment.
+function ReviewComments({ comments }: { comments: HandledComment[] }) {
+  return (
+    <div>
+      <p className="mb-2 font-medium">Review comments</p>
+      <ul className="space-y-2">
+        {comments.map((c) => (
+          <li key={c.id} className="rounded-md border px-3 py-2">
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              <span className={cn("font-medium", c.outcome === "changed" ? "text-success" : c.outcome === "unanswered" ? "text-warning" : "text-foreground")}>
+                {outcomes[c.outcome] ?? c.outcome}
+              </span>
+              {c.author && <span>for {c.author}</span>}
+              {c.path && (
+                <code>
+                  {c.path}
+                  {c.line ? ":" + c.line : ""}
+                </code>
+              )}
+            </p>
+            {c.note && <Prose text={c.note} className="mt-1" />}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -395,6 +435,7 @@ function ResultCard({ result, scan }: { result: Result; scan: boolean }) {
             </span>
           </div>
         )}
+        {(result.comments?.length ?? 0) > 0 && <ReviewComments comments={result.comments!} />}
         {finalChecks.length > 0 && <Checks checks={finalChecks} />}
       </CardContent>
     </Card>

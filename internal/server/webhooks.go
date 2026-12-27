@@ -111,6 +111,15 @@ func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	ev, err := parseReview(h.Platform, event, body)
+	if err != nil {
+		badRequest(w, "unreadable event: "+err.Error())
+		return
+	}
+	if ev != nil {
+		s.startFromReview(w, r, h, ev)
+		return
+	}
 	var tr *trigger
 	switch h.Platform {
 	case store.PlatformGitHub:
@@ -147,9 +156,8 @@ func validGitHubSignature(secret string, body []byte, header string) bool {
 // parseCommand reads "/zenith [plan] [persona] [text]" from a comment.
 // ok is false when the comment is not a command.
 func parseCommand(comment string) (text string, plan bool, persona string, ok bool) {
-	comment = strings.TrimSpace(strings.ReplaceAll(comment, "\r\n", "\n"))
-	rest, found := strings.CutPrefix(comment, Command)
-	if !found || rest != "" && !strings.ContainsAny(rest[:1], " \t\n") {
+	rest, ok := commandText(comment)
+	if !ok {
 		return "", false, "", false
 	}
 	word, after := popWord(rest)
@@ -210,7 +218,7 @@ func parseGitHub(event string, body []byte, label string) (*trigger, error) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		return nil, err
 	}
-	// Pull requests are issues to GitHub; tasks start from issues only.
+	// Pull requests are issues to GitHub; parseReview has their comments.
 	if len(p.Issue.PullRequest) > 0 && string(p.Issue.PullRequest) != "null" {
 		return nil, nil
 	}

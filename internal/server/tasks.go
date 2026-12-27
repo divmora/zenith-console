@@ -39,6 +39,7 @@ func (s *Server) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/hosts/{id}", s.Auth.Require(auth.RoleAdmin, s.deleteHost))
 	mux.HandleFunc("GET /api/v1/repos", s.Auth.Require(auth.RoleMember, s.listRepos))
 	mux.HandleFunc("POST /api/v1/repos", s.Auth.Require(auth.RoleAdmin, s.createRepo))
+	mux.HandleFunc("PATCH /api/v1/repos/{id}", s.Auth.Require(auth.RoleAdmin, s.updateRepo))
 	mux.HandleFunc("DELETE /api/v1/repos/{id}", s.Auth.Require(auth.RoleAdmin, s.deleteRepo))
 	mux.HandleFunc("GET /api/v1/tasks", s.Auth.Require(auth.RoleMember, s.listTasks))
 	mux.HandleFunc("POST /api/v1/tasks", s.Auth.Require(auth.RoleMember, s.createTask))
@@ -227,6 +228,29 @@ func (s *Server) createRepo(w http.ResponseWriter, r *http.Request, sess *store.
 	}
 	_ = s.Store.Audit(ctx, sess.Email, "repo.create", repo.ID, map[string]any{"path": repo.Path, "host_id": repo.HostID})
 	writeJSON(w, http.StatusCreated, repo)
+}
+
+// updateRepo changes the settings in the body and keeps the others.
+func (s *Server) updateRepo(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	ctx := r.Context()
+	repo, err := s.Store.GetRepo(ctx, r.PathValue("id"))
+	if err == nil {
+		settings := repo.RepoSettings
+		if !decode(w, r, &settings) {
+			return
+		}
+		repo, err = s.Store.UpdateRepo(ctx, repo.ID, settings)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w, "repository")
+		return
+	}
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	_ = s.Store.Audit(ctx, sess.Email, "repo.update", repo.ID, map[string]any{"path": repo.Path, "settings": repo.RepoSettings})
+	writeJSON(w, http.StatusOK, repo)
 }
 
 func (s *Server) deleteRepo(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -421,6 +445,9 @@ func (s *Server) cancelTask(w http.ResponseWriter, r *http.Request, sess *store.
 	_ = s.Store.Audit(ctx, sess.Email, "task.cancel", t.ID, nil)
 	if s.Tasks != nil {
 		s.Tasks.SyncFinding(ctx, t)
+		if t.Status == store.TaskCancelled {
+			s.Tasks.CancelledQueued(t) // the runner never sees it
+		}
 		s.Tasks.Hub.Notify(t.ID)
 	}
 	writeJSON(w, http.StatusOK, t)

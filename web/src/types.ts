@@ -35,6 +35,8 @@ export interface Repo {
   default_branch: string;
   created_by: string;
   created_at: string;
+  fix_ci: boolean;
+  all_review_comments: boolean;
 }
 
 export type TaskStatus =
@@ -54,7 +56,8 @@ export interface Task {
   host_id?: string;
   repo_path: string;
   base_branch: string;
-  kind?: "scan";
+  kind?: "scan" | "revise";
+  pull_request_id?: string;
   finding_id?: string;
   task: string;
   persona?: string;
@@ -77,7 +80,7 @@ export interface Task {
   has_bundle: boolean;
   has_checkpoint: boolean;
   approve_plan?: boolean;
-  source?: "issue" | "schedule" | "finding";
+  source?: "issue" | "schedule" | "finding" | "review" | "ci";
   model_spec?: string;
   input_tokens: number;
   output_tokens: number;
@@ -119,6 +122,16 @@ export interface Usage {
   model_calls: number;
 }
 
+// HandledComment says what a run did about a review comment.
+export interface HandledComment {
+  id: string;
+  author?: string;
+  path?: string;
+  line?: number;
+  outcome: "changed" | "not_changed" | "unanswered";
+  note?: string;
+}
+
 export interface Result {
   status: string;
   summary?: string;
@@ -136,6 +149,7 @@ export interface Result {
   warnings?: string[];
   uncovered_files?: string[];
   files_by_commands?: string[];
+  comments?: HandledComment[];
   secret_findings?: { path: string; line: number; rule: string }[];
   findings?: ReportedFinding[];
   steps: number;

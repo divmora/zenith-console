@@ -183,7 +183,7 @@ func TestGitHubCommentRules(t *testing.T) {
 		"bot":           comment("/zenith fix it", "MEMBER", "Bot", false),
 		"pull request":  comment("/zenith fix it", "MEMBER", "User", true),
 	} {
-		if code, out := h.post(t, hdr, p); code != 200 || out["status"] != "ignored" {
+		if code, out := h.post(t, hdr, p); code != 200 || !strings.HasPrefix(out["status"], "ignored") {
 			t.Errorf("%s: %d %v", name, code, out)
 		}
 	}

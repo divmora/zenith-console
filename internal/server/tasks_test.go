@@ -88,6 +88,16 @@ func TestHostsAndRepos(t *testing.T) {
 	if code := e.do(t, "DELETE", "/api/v1/hosts/"+h.ID, nil, nil); code != http.StatusConflict {
 		t.Errorf("delete host with repos: %d", code)
 	}
+	var changed store.Repo
+	if code := e.do(t, "PATCH", "/api/v1/repos/"+r.ID, map[string]any{"fix_ci": true}, &changed); code != http.StatusOK || !changed.FixCI || changed.Path != r.Path {
+		t.Errorf("repository settings: %d %+v", code, changed)
+	}
+	if code := e.do(t, "PATCH", "/api/v1/repos/"+r.ID, map[string]any{}, &changed); code != http.StatusOK || !changed.FixCI {
+		t.Errorf("a setting left out must stay: %d %+v", code, changed)
+	}
+	if code := e.do(t, "PATCH", "/api/v1/repos/"+r.ID, map[string]any{"path": "a/b"}, nil); code != http.StatusBadRequest {
+		t.Errorf("only settings can change: %d", code)
+	}
 	if code := e.do(t, "DELETE", "/api/v1/repos/"+r.ID, nil, nil); code != http.StatusNoContent {
 		t.Errorf("delete repo: %d", code)
 	}

@@ -76,6 +76,44 @@ func TestCloneScript(t *testing.T) {
 		})
 	}
 
+	// A pull request's branch, with the one it merges into: main went on
+	// for 3 commits.
+	for name, c := range map[string]struct {
+		depth  int
+		into   string
+		commit string
+		meet   bool // the clone has the commit the branches have in common
+	}{
+		"all history":      {0, "main", "", true},
+		"shallow":          {50, "main", "", true},
+		"needs deepening":  {1, "main", "", true},
+		"an older commit":  {1, "main", at("other~9"), true},
+		"no longer there":  {1, "deleted", at("other~9"), false},
+		"gone, no history": {0, "deleted", "", false},
+	} {
+		t.Run("into: "+name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "repo")
+			args, err := cloneArgs(Job{CloneURL: "file://" + remote, BaseBranch: "other", Into: c.into, Depth: c.depth, Commit: c.commit}, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", args...)
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil || len(out) > 0 {
+				t.Fatalf("clone: %v\n%s", err, out)
+			}
+			if b := must(dir, "rev-parse", "--abbrev-ref", "HEAD"); b != "other" {
+				t.Errorf("checked out %s", b)
+			}
+			if out, err := git(dir, "merge-base", "HEAD", "refs/remotes/origin/"+c.into); (err == nil) != c.meet || c.meet && out != at("main~3") {
+				t.Errorf("merge base: %v %s", err, out)
+			}
+			if c.commit != "" {
+				must(dir, "merge-base", "--is-ancestor", c.commit, "HEAD")
+			}
+		})
+	}
+
 	args, _ := cloneArgs(Job{CloneURL: "file://" + remote, BaseBranch: "gone", Depth: 2}, filepath.Join(t.TempDir(), "repo"))
 	cmd := exec.Command("sh", args...)
 	cmd.Env = env
@@ -84,5 +122,8 @@ func TestCloneScript(t *testing.T) {
 	}
 	if _, err := cloneArgs(Job{BaseBranch: "main", Commit: "--upload-pack=evil"}, "x"); err == nil {
 		t.Error("an unsafe commit must be refused")
+	}
+	if _, err := cloneArgs(Job{BaseBranch: "main", Into: "a:b"}, "x"); err == nil {
+		t.Error("an unsafe branch must be refused")
 	}
 }

@@ -274,6 +274,15 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		r.Hub.Notify(t.ID)
 		log.Info("task finished", "status", f.Status, "error", f.Error)
 		r.NotifyIssue(t, "finished")
+		if f.Publish {
+			if fresh, err := r.Store.GetTask(context.WithoutCancel(parent), t.ID); err != nil {
+				log.Error("publish the revised pull request", "error", err)
+			} else {
+				r.Publish(fresh, PublishOptions{By: t.CreatedBy})
+			}
+		} else if t.Kind == store.KindRevise {
+			r.revised(parent, t.ID)
+		}
 		if r.Observer != nil {
 			var ran time.Duration
 			if t.StartedAt != nil {
@@ -307,6 +316,15 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 			fail("the plan checkpoint is not valid")
 			return
 		}
+	}
+	job := r.job(t.ID, t, target, cp.BaseSHA)
+	var rev revision
+	if t.Kind == store.KindRevise {
+		if rev, err = r.revision(parent, t); err != nil {
+			fail("%v", err)
+			return
+		}
+		job.BaseBranch, job.Into = rev.branch, t.BaseBranch
 	}
 	// zenith numbers each invocation's events from 1; the console carries
 	// on after the events it already has.
@@ -355,7 +373,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	if t.ResumeAction == "" {
 		r.NotifyIssue(t, "created")
 	}
-	sb, err := r.Exec.Prepare(ctx, r.job(t.ID, t, target, cp.BaseSHA))
+	sb, err := r.Exec.Prepare(ctx, job)
 	if err != nil {
 		prepareFailed(err)
 		return
@@ -388,6 +406,14 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		}
 	}
 
+	for _, file := range rev.files {
+		if err := sb.WriteFile(ctx, file.name, file.data); err != nil {
+			_ = sb.Close(context.WithoutCancel(parent))
+			prepareFailed(err)
+			return
+		}
+	}
+
 	var result json.RawMessage
 	// A scan's findings are read from the events, so those from before a
 	// cancel or a timeout are kept too.
@@ -397,7 +423,7 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 	for k, v := range model.Env {
 		env[k] = v
 	}
-	exit, logs, runErr := sb.Run(ctx, r.zenithArgs(t, model, maxTokens), env, func(line []byte) {
+	exit, logs, runErr := sb.Run(ctx, append(r.zenithArgs(t, model, maxTokens), rev.args...), env, func(line []byte) {
 		var h eventHead
 		if err := json.Unmarshal(line, &h); err != nil || h.Type == "" {
 			log.Debug("not a zenith event", "line", truncate(string(line), 200))
@@ -437,6 +463,9 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 		if t.Kind == store.KindScan && strings.Contains(logs, `unknown command "scan"`) {
 			f.Error = fmt.Sprintf("the zenith image %s is too old for scans: they need zenith 0.5.0 or newer", t.Image)
 		}
+		if t.Kind == store.KindRevise && strings.Contains(logs, `unknown command "revise"`) {
+			f.Error = fmt.Sprintf("the zenith image %s is too old to work on a pull request: that needs zenith 0.5.0 or newer", t.Image)
+		}
 	}
 	if result != nil {
 		var res protocol.Result
@@ -450,6 +479,13 @@ func (r *Runner) runTask(parent context.Context, t store.Task) {
 			f.Usage = usage(res)
 			if res.CommitSHA != "" && res.BaseSHA != "" && f.Status != store.TaskCancelled {
 				r.collect(parent, log, sb, res, &f)
+			}
+			if t.Kind == store.KindRevise && f.Status == store.TaskDone && f.CommitSHA != "" {
+				if len(f.Bundle) == 0 {
+					f.Status, f.Error = store.TaskError, "the commit could not be kept (it may be too large), so the pull request was not updated"
+				} else {
+					f.Publish = true
+				}
 			}
 			if f.Status == store.TaskAwaitingApproval {
 				rctx, rcancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Minute)
@@ -605,6 +641,10 @@ func (r *Runner) model(ctx context.Context, t store.Task, planSpec string) (mode
 		return models.Resolved{Env: res.Env, Prices: prices}, nil
 	}
 	res, err := r.Models.Resolve(ctx, t.Model)
+	if err != nil && t.Kind == store.KindRevise && t.Model != "" {
+		// The pull request's model may have been removed since.
+		res, err = r.Models.Resolve(ctx, "")
+	}
 	if len(res.Skipped) > 0 {
 		r.Log.Warn("fallback models left out: they need other settings for a provider already in the chain", "task", t.ID, "skipped", res.Skipped)
 	}
@@ -676,7 +716,7 @@ func (r *Runner) passEnv() map[string]string {
 	return env
 }
 
-// zenithArgs are the arguments for this run of the task: a scan, a new run
+// zenithArgs are the arguments for this run of the task: a scan, a revision, a new run
 // (with a plan first when asked), or a resume after plan review.
 func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64) []string {
 	common := []string{"--events", "-", "--events-level", "full", "--result", resultPath,
@@ -704,6 +744,9 @@ func (r *Runner) zenithArgs(t store.Task, model models.Resolved, maxTokens int64
 	if t.Kind == store.KindScan {
 		command = "scan"
 		common = append(common, "--known", knownPath)
+	}
+	if t.Kind == store.KindRevise {
+		command = "revise" // runTask adds the branch and the files
 	}
 	args := append([]string{command}, common...)
 	if t.Prompt != "" {
