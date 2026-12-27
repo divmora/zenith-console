@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, Trash2, XCircle } from "lucide-react";
-import { del, get, post } from "@/api";
+import { del, get, patch, post } from "@/api";
 import { useMe } from "@/App";
 import { Empty, ErrorNote, Field, PageHeader, Select } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -119,6 +119,7 @@ export default function ReposPage() {
                   <TableHead>Repository</TableHead>
                   <TableHead>Default branch</TableHead>
                   <TableHead>Host</TableHead>
+                  <TableHead>Options</TableHead>
                   {admin && <TableHead className="w-10" />}
                 </TableRow>
               </TableHeader>
@@ -128,6 +129,16 @@ export default function ReposPage() {
                     <TableCell className="font-mono text-xs">{r.path}</TableCell>
                     <TableCell className="font-mono text-xs">{r.default_branch}</TableCell>
                     <TableCell className="text-xs">{hostName(r.host_id)}</TableCell>
+                    <TableCell className="space-y-1 text-xs">
+                      <RepoOption
+                        checked={r.fix_ci}
+                        disabled={!admin}
+                        title="When CI fails on a pull request the console opened, start a task that fixes it on the same branch: at most two tries."
+                        onChange={(v) => run(() => patch("/api/v1/repos/" + r.id, { fix_ci: v }))}
+                      >
+                        Fix failing CI
+                      </RepoOption>
+                    </TableCell>
                     {admin && (
                       <TableCell>
                         <Button
@@ -154,6 +165,15 @@ export default function ReposPage() {
         </CardContent>
       </Card>
     </>
+  );
+}
+
+function RepoOption({ checked, disabled, title, onChange, children }: { checked: boolean; disabled: boolean; title: string; onChange: (v: boolean) => void; children: ReactNode }) {
+  return (
+    <label className="flex items-center gap-2" title={title}>
+      <input type="checkbox" className="size-4 accent-primary" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      {children}
+    </label>
   );
 }
 

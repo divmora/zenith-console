@@ -100,6 +100,8 @@ type Issue struct {
 	RepoPath  string // owner/name or group/project
 	ProjectID string // GitLab's numeric project ID ("" = use the path)
 	Number    int    // GitHub number, GitLab iid
+	// PullRequest: it is a pull request (GitLab: merge request), not an issue.
+	PullRequest bool
 }
 
 func (i Issue) gitlabProject() string {
@@ -109,13 +111,17 @@ func (i Issue) gitlabProject() string {
 	return url.PathEscape(i.RepoPath)
 }
 
-// Comment posts body on the issue, after Sanitize: no mentions, no GitLab
+// Comment posts body on the issue or pull request, after Sanitize: no mentions, no GitLab
 // quick actions (the text is partly the agent's).
 func (c *Client) Comment(ctx context.Context, token string, i Issue, body string) error {
 	body = Sanitize(body)
 	base := APIBase(i.Host)
 	if i.Host.Platform == store.PlatformGitLab {
-		return c.do(ctx, "POST", base+"/projects/"+i.gitlabProject()+"/issues/"+strconv.Itoa(i.Number)+"/notes", token, map[string]string{"body": body}, nil)
+		kind := "/issues/"
+		if i.PullRequest {
+			kind = "/merge_requests/"
+		}
+		return c.do(ctx, "POST", base+"/projects/"+i.gitlabProject()+kind+strconv.Itoa(i.Number)+"/notes", token, map[string]string{"body": body}, nil)
 	}
 	owner, name, ok := strings.Cut(i.RepoPath, "/")
 	if !ok {

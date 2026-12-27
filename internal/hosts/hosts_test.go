@@ -59,6 +59,12 @@ func TestComment(t *testing.T) {
 	if err := c.Comment(context.Background(), "tok", Issue{Host: gl, ProjectID: "42", RepoPath: "g/p", Number: 3}, "x"); err != nil || gotPath != "/projects/42/issues/3/notes" {
 		t.Errorf("GitLab by ID: %s %v", gotPath, err)
 	}
+	if err := c.Comment(context.Background(), "tok", Issue{Host: gl, RepoPath: "g/p", Number: 3, PullRequest: true}, "x"); err != nil || gotPath != "/projects/g%2Fp/merge_requests/3/notes" {
+		t.Errorf("GitLab merge request: %s %v", gotPath, err)
+	}
+	if err := c.Comment(context.Background(), "tok", Issue{Host: gh, RepoPath: "acme/demo", Number: 7, PullRequest: true}, "x"); err != nil || gotPath != "/repos/acme/demo/issues/7/comments" {
+		t.Errorf("GitHub pull request: %s %v", gotPath, err)
+	}
 }
 
 func TestGitLabAccessAndErrors(t *testing.T) {

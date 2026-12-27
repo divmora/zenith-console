@@ -33,7 +33,8 @@ type outcome struct {
 	Draft  bool   `json:"draft"`
 }
 
-// Publish opens the pull request for a finished task in the background,
+// Publish opens the pull request for a finished task (a revise task's commit
+// goes to the one it works on) in the background,
 // under the runner's own context (not the request's). The task must already
 // be marked publishing (store.StartPublish).
 func (r *Runner) Publish(t store.Task, o PublishOptions) {
@@ -51,7 +52,9 @@ func (r *Runner) Publish(t store.Task, o PublishOptions) {
 			_ = r.Store.Audit(context.WithoutCancel(ctx), o.By, "task.published", t.ID, map[string]any{"url": res.URL, "draft": res.Draft})
 			r.NotifyIssue(t, "published")
 		}
-		if r.Observer != nil {
+		if t.Kind == store.KindRevise {
+			r.revised(ctx, t.ID)
+		} else if r.Observer != nil {
 			r.Observer.Published(res.Error == "")
 		}
 		r.Hub.Notify(t.ID)
@@ -91,7 +94,11 @@ func (r *Runner) publish(parent context.Context, t store.Task, o PublishOptions)
 	if t.Image == "" {
 		t.Image = r.Cfg.Image
 	}
-	sb, err := r.Exec.Prepare(ctx, r.job(t.ID+"-publish", t, g, res.BaseSHA))
+	job := r.job(t.ID+"-publish", t, g, res.BaseSHA)
+	if t.Kind == store.KindRevise {
+		job.BaseBranch = t.Branch // the commits it builds on are only there
+	}
+	sb, err := r.Exec.Prepare(ctx, job)
 	if err != nil {
 		return failed("could not prepare the publish sandbox: %v", redactToken(err.Error(), g))
 	}
@@ -102,8 +109,9 @@ func (r *Runner) publish(parent context.Context, t store.Task, o PublishOptions)
 	if err := sb.WriteFile(ctx, "result.json", t.Result); err != nil {
 		return failed("%v", err)
 	}
-	ref := "refs/heads/" + t.Branch
-	if _, err := sb.Git(ctx, "fetch", "--quiet", "--no-tags", "/workspace/task.bundle", ref+":"+ref); err != nil {
+	// Not into the branch: a revise task's is checked out. zenith publish
+	// pushes the commit by its SHA.
+	if _, err := sb.Git(ctx, "fetch", "--quiet", "--no-tags", "/workspace/task.bundle", "refs/heads/"+t.Branch+":refs/zenith/task"); err != nil {
 		return failed("could not restore the task's commit: %v", err)
 	}
 

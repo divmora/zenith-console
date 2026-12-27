@@ -52,6 +52,7 @@ type Store interface {
 	ModelStore
 	ScheduleStore
 	FindingStore
+	PullRequestStore
 
 	CreateSession(ctx context.Context, hash []byte, s Session) error
 	// GetSession returns an unexpired session.

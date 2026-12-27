@@ -40,6 +40,14 @@ type Repo struct {
 	DefaultBranch string    `json:"default_branch"`
 	CreatedBy     string    `json:"created_by"`
 	CreatedAt     time.Time `json:"created_at"`
+	RepoSettings
+}
+
+// RepoSettings are a repository's options. All are off by default.
+type RepoSettings struct {
+	// FixCI: when CI fails on a pull request the console opened, a task
+	// tries to fix it.
+	FixCI bool `json:"fix_ci"`
 }
 
 // Task statuses. done, failed, budget_exceeded, awaiting_approval and
@@ -66,7 +74,8 @@ type Task struct {
 	HostID     string `json:"host_id,omitempty"`
 	RepoPath   string `json:"repo_path"` // kept when the repository is removed
 	BaseBranch string `json:"base_branch"`
-	// Kind is "" (change the code) or "scan" (look for problems).
+	// Kind is "" (change the code), "scan" (look for problems) or "revise"
+	// (add a commit to a pull request).
 	Kind    string `json:"kind,omitempty"`
 	Prompt  string `json:"task"`
 	Persona string `json:"persona,omitempty"`
@@ -75,8 +84,10 @@ type Task struct {
 	ApprovePlan bool `json:"approve_plan,omitempty"`
 	// FindingID is the finding the task was started from.
 	FindingID string `json:"finding_id,omitempty"`
+	// PullRequestID is the pull request a revise task works on.
+	PullRequestID string `json:"pull_request_id,omitempty"`
 	// Source is where the task came from: "" (the console), "issue",
-	// "schedule" or "finding".
+	// "schedule", "finding", "review" or "ci".
 	// Issue tasks report back on IssueNumber; ProjectID is GitLab's
 	// numeric project ID for its API.
 	Source string `json:"source,omitempty"`
@@ -173,6 +184,9 @@ type Finish struct {
 	// Usage replaces the task's usage (zenith reports it over the whole
 	// task, earlier runs included). Nil keeps it.
 	Usage *TaskUsage
+	// Publish marks the task as publishing in the same step, so nothing else
+	// starts on its pull request in between. The caller then publishes it.
+	Publish bool
 }
 
 // TaskEvent is one zenith event, as zenith wrote it.
@@ -194,6 +208,8 @@ type TaskStore interface {
 	CreateRepo(ctx context.Context, r Repo) (Repo, error)
 	GetRepo(ctx context.Context, id string) (Repo, error)
 	ListRepos(ctx context.Context) ([]Repo, error)
+	// UpdateRepo replaces the repository's settings.
+	UpdateRepo(ctx context.Context, id string, s RepoSettings) (Repo, error)
 	// DeleteRepo keeps the repository's tasks (their repo_id is cleared).
 	DeleteRepo(ctx context.Context, id string) error
 
@@ -203,7 +219,8 @@ type TaskStore interface {
 	ListTasks(ctx context.Context, limit, offset int) ([]Task, error)
 	// ClaimTask marks the oldest queued task running for runner and
 	// returns it, or nil when none is queued or limit tasks already run
-	// (limit 0 = no limit).
+	// (limit 0 = no limit). A task waits while another one works on the same
+	// pull request.
 	ClaimTask(ctx context.Context, runner, image string, limit int) (*Task, error)
 	// Heartbeat records that a running task is alive and reports whether
 	// someone asked to cancel it.
@@ -232,7 +249,8 @@ type TaskStore interface {
 	// StartPublish marks a finished task as publishing. ErrConflict when it
 	// is already publishing or published, or has no commit to publish.
 	StartPublish(ctx context.Context, id, by string, draft bool) (Task, error)
-	// FinishPublish records the outcome of publishing.
+	// FinishPublish records the outcome of publishing, and the pull request
+	// when the task opened one.
 	FinishPublish(ctx context.Context, id string, o PublishOutcome) error
 	// FailStalePublishes ends publishing that started before t (its
 	// console stopped) and says how many.

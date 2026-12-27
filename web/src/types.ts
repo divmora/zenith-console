@@ -35,6 +35,7 @@ export interface Repo {
   default_branch: string;
   created_by: string;
   created_at: string;
+  fix_ci: boolean;
 }
 
 export type TaskStatus =
@@ -54,7 +55,8 @@ export interface Task {
   host_id?: string;
   repo_path: string;
   base_branch: string;
-  kind?: "scan";
+  kind?: "scan" | "revise";
+  pull_request_id?: string;
   finding_id?: string;
   task: string;
   persona?: string;
@@ -77,7 +79,7 @@ export interface Task {
   has_bundle: boolean;
   has_checkpoint: boolean;
   approve_plan?: boolean;
-  source?: "issue" | "schedule" | "finding";
+  source?: "issue" | "schedule" | "finding" | "review" | "ci";
   model_spec?: string;
   input_tokens: number;
   output_tokens: number;

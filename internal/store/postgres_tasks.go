@@ -88,8 +88,8 @@ func (p *Postgres) CreateRepo(ctx context.Context, r Repo) (Repo, error) {
 		return Repo{}, ErrNotFound
 	}
 	r.ID, r.CreatedAt = uuid.NewString(), p.ts()
-	_, err := p.pool.Exec(ctx, `INSERT INTO repos (id, host_id, path, default_branch, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		r.ID, r.HostID, r.Path, r.DefaultBranch, r.CreatedBy, r.CreatedAt)
+	_, err := p.pool.Exec(ctx, `INSERT INTO repos (id, host_id, path, default_branch, created_by, created_at, fix_ci) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		r.ID, r.HostID, r.Path, r.DefaultBranch, r.CreatedBy, r.CreatedAt, r.FixCI)
 	switch {
 	case isUnique(err):
 		return Repo{}, ErrInUse
@@ -101,11 +101,11 @@ func (p *Postgres) CreateRepo(ctx context.Context, r Repo) (Repo, error) {
 	return r, nil
 }
 
-const repoCols = `id::text, host_id::text, path, default_branch, created_by, created_at`
+const repoCols = `id::text, host_id::text, path, default_branch, created_by, created_at, fix_ci`
 
 func scanRepo(row pgx.Row) (Repo, error) {
 	var r Repo
-	err := row.Scan(&r.ID, &r.HostID, &r.Path, &r.DefaultBranch, &r.CreatedBy, &r.CreatedAt)
+	err := row.Scan(&r.ID, &r.HostID, &r.Path, &r.DefaultBranch, &r.CreatedBy, &r.CreatedAt, &r.FixCI)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Repo{}, ErrNotFound
 	}
@@ -134,6 +134,13 @@ func (p *Postgres) ListRepos(ctx context.Context) ([]Repo, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (p *Postgres) UpdateRepo(ctx context.Context, id string, s RepoSettings) (Repo, error) {
+	if uuid.Validate(id) != nil {
+		return Repo{}, ErrNotFound
+	}
+	return scanRepo(p.pool.QueryRow(ctx, `UPDATE repos SET fix_ci = $2 WHERE id = $1 RETURNING `+repoCols, id, s.FixCI))
 }
 
 func (p *Postgres) DeleteRepo(ctx context.Context, id string) error {
@@ -175,7 +182,7 @@ const taskCols = `id::text, COALESCE(repo_id::text, ''), COALESCE(host_id::text,
 	image, result::text, branch, commit_sha, diff_truncated, diff IS NOT NULL, bundle IS NOT NULL,
 	approve_plan, checkpoint IS NOT NULL, resume_action, resume_text, resumed_by,
 	publish_state, publish_error, publish_started_at, pr_url, pr_number, pr_draft, published_by, published_at,
-	source, issue_number, issue_url, project_id, kind, COALESCE(finding_id::text, ''),
+	source, issue_number, issue_url, project_id, kind, COALESCE(finding_id::text, ''), COALESCE(pull_request_id::text, ''),
 	model_spec, input_tokens, output_tokens, cached_tokens, model_calls, cost_usd`
 
 func scanTask(row pgx.Row) (Task, error) {
@@ -186,7 +193,7 @@ func scanTask(row pgx.Row) (Task, error) {
 		&t.CancelRequested, &t.CancelledBy, &t.Image, &result, &t.Branch, &t.CommitSHA, &t.DiffTruncated, &t.HasDiff, &t.HasBundle,
 		&t.ApprovePlan, &t.HasCheckpoint, &t.ResumeAction, &t.ResumeText, &t.ResumedBy,
 		&t.PublishState, &t.PublishError, &t.PublishStartedAt, &t.PRURL, &t.PRNumber, &t.PRDraft, &t.PublishedBy, &t.PublishedAt,
-		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID, &t.Kind, &t.FindingID,
+		&t.Source, &t.IssueNumber, &t.IssueURL, &t.ProjectID, &t.Kind, &t.FindingID, &t.PullRequestID,
 		&t.ModelSpec, &t.InputTokens, &t.OutputTokens, &t.CachedTokens, &t.ModelCalls, &t.CostUSD)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
@@ -245,7 +252,9 @@ func (p *Postgres) ClaimTask(ctx context.Context, runner, image string, limit in
 	}
 	now := p.ts()
 	t, err := scanTask(tx.QueryRow(ctx, `UPDATE tasks SET status = 'running', runner = $1, image = $2, started_at = $3, heartbeat_at = $3
-		WHERE id = (SELECT id FROM tasks WHERE status = 'queued' ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+		WHERE id = (SELECT q.id FROM tasks q WHERE q.status = 'queued' AND NOT EXISTS (SELECT 1 FROM tasks o
+				WHERE o.pull_request_id = q.pull_request_id AND o.id <> q.id AND (o.status = 'running' OR o.publish_state = 'running'))
+			ORDER BY q.created_at, q.id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+taskCols, runner, image, now))
 	if errors.Is(err, ErrNotFound) {
 		return nil, tx.Commit(ctx)
@@ -313,10 +322,13 @@ func (p *Postgres) FinishTask(ctx context.Context, id string, f Finish) error {
 		output_tokens = CASE WHEN $13 THEN $16 ELSE output_tokens END,
 		cached_tokens = CASE WHEN $13 THEN $17 ELSE cached_tokens END,
 		model_calls = CASE WHEN $13 THEN $18 ELSE model_calls END,
-		cost_usd = CASE WHEN $13 THEN $19 ELSE cost_usd END
+		cost_usd = CASE WHEN $13 THEN $19 ELSE cost_usd END,
+		publish_state = CASE WHEN $20 THEN 'running' ELSE publish_state END,
+		publish_started_at = CASE WHEN $20 THEN $11 ELSE publish_started_at END,
+		published_by = CASE WHEN $20 THEN created_by ELSE published_by END
 		WHERE id = $1`,
 		id, f.Status, f.ExitCode, f.Error, result, f.Branch, f.CommitSHA, diff, f.DiffTruncated, bundle, p.ts(), checkpoint,
-		hasUsage, u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD)
+		hasUsage, u.ModelSpec, u.InputTokens, u.OutputTokens, u.CachedTokens, u.ModelCalls, u.CostUSD, f.Publish)
 	if err != nil {
 		return fmt.Errorf("store: finish task: %w", err)
 	}
@@ -443,13 +455,16 @@ func (p *Postgres) StartPublish(ctx context.Context, id, by string, draft bool) 
 }
 
 func (p *Postgres) FinishPublish(ctx context.Context, id string, o PublishOutcome) error {
-	var err error
 	if o.Error != "" {
-		_, err = p.pool.Exec(ctx, `UPDATE tasks SET publish_state = 'failed', publish_error = $2 WHERE id = $1`, id, o.Error)
-	} else {
-		_, err = p.pool.Exec(ctx, `UPDATE tasks SET publish_state = 'done', publish_error = '', pr_url = $2, pr_number = $3, pr_draft = $4,
-			published_at = $5 WHERE id = $1`, id, o.URL, o.Number, o.Draft, p.ts())
+		_, err := p.pool.Exec(ctx, `UPDATE tasks SET publish_state = 'failed', publish_error = $2 WHERE id = $1`, id, o.Error)
+		return err
 	}
+	now := p.ts()
+	_, err := p.pool.Exec(ctx, `WITH t AS (UPDATE tasks SET publish_state = 'done', publish_error = '', pr_url = $2, pr_number = $3, pr_draft = $4,
+			published_at = $5 WHERE id = $1 RETURNING id, repo_id, kind, branch, base_branch, model)
+		INSERT INTO pull_requests (id, repo_id, number, url, branch, base_branch, task_id, model, state, created_at)
+		SELECT $6, repo_id, $3, $2, branch, base_branch, id, model, 'open', $5 FROM t WHERE repo_id IS NOT NULL AND kind <> 'revise' AND $3 > 0
+		ON CONFLICT (repo_id, number) DO NOTHING`, id, o.URL, o.Number, o.Draft, now, uuid.NewString())
 	return err
 }
 
@@ -579,7 +594,7 @@ func (p *Postgres) DailyStats(ctx context.Context, since time.Time) ([]DayStat, 
 		count(*) FILTER (WHERE status IN ('failed', 'budget_exceeded', 'usage_error', 'error')),
 		count(*) FILTER (WHERE status = 'cancelled'),
 		count(*) FILTER (WHERE status = 'awaiting_approval'),
-		count(*) FILTER (WHERE publish_state = 'done'),
+		count(*) FILTER (WHERE publish_state = 'done' AND kind <> 'revise'),
 		COALESCE(sum(input_tokens), 0)::bigint, COALESCE(sum(output_tokens), 0)::bigint, COALESCE(sum(cost_usd), 0),
 		COALESCE(avg(EXTRACT(EPOCH FROM finished_at - started_at)) FILTER (WHERE started_at IS NOT NULL), 0)
 		FROM tasks WHERE finished_at >= $1 GROUP BY day ORDER BY day`, since.UTC())

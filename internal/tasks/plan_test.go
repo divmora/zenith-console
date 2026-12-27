@@ -163,7 +163,7 @@ func TestPublish(t *testing.T) {
 	if string(call.Written["task.bundle"]) != "bundle-bytes" || !json.Valid(call.Written["result.json"]) {
 		t.Errorf("files = %v", call.Written)
 	}
-	if len(call.Git) != 1 || strings.Join(call.Git[0], " ") != "fetch --quiet --no-tags /workspace/task.bundle refs/heads/zenith/add-readme:refs/heads/zenith/add-readme" {
+	if len(call.Git) != 1 || strings.Join(call.Git[0], " ") != "fetch --quiet --no-tags /workspace/task.bundle refs/heads/zenith/add-readme:refs/zenith/task" {
 		t.Errorf("git = %q", call.Git)
 	}
 	// The agent's run never saw the token.

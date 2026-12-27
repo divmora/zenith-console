@@ -25,6 +25,7 @@ type Memory struct {
 	profiles map[string]ModelProfile
 	sched    map[string]Schedule
 	findings map[string]*memFinding
+	pulls    map[string]*PullRequest
 }
 
 // NewMemory returns an empty in-memory store.
