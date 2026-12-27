@@ -726,16 +726,21 @@ func (r *Runner) model(ctx context.Context, t store.Task, planSpec string) (mode
 		return models.Resolved{Spec: spec, Env: map[string]string{}}, nil
 	}
 	if planSpec != "" {
+		// zenith starts only with the key of every model in the chain.
 		profiles := r.Models.ProfilesFor(ctx, planSpec)
-		prices := models.PricesFor(profiles)
+		res := models.Resolved{Prices: models.PricesFor(profiles)}
+		r.Models.Add(&res, profiles)
 		if p, ok := r.Models.BySpec(ctx, planSpec); ok {
-			return models.Resolved{Env: r.Models.Env(p), Primary: p, Profiles: profiles, Prices: prices}, nil
+			res.Primary = p
+			return res, nil
 		}
-		res, err := r.Models.Resolve(ctx, "")
+		// The first model's profile is gone: the default's may have its key.
+		def, err := r.Models.Resolve(ctx, "")
 		if err != nil && !errors.Is(err, models.ErrNoModel) {
 			return models.Resolved{}, err
 		}
-		return models.Resolved{Env: res.Env, Profiles: res.Profiles, Prices: prices}, nil
+		r.Models.Add(&res, def.Profiles)
+		return res, nil
 	}
 	res, err := r.Models.Resolve(ctx, t.Model)
 	if err != nil && t.Kind == store.KindRevise && t.Model != "" {
