@@ -159,6 +159,7 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	// The fake model: plan, then write, then finish, then review the change.
 	model := &scriptedModel{turns: []toolTurn{
 		{"propose_plan", `{"plan":"1. Add HELLO.md with a greeting.\n2. Nothing to test."}`},
+		{"run_command", `{"command":"cat dep.txt ~/kept; echo \"env:$APP_ENV:$API_KEY:$SETUP_ONLY:\""}`},
 		{"write_file", `{"path":"HELLO.md","content":"hello from the plan\n"}`},
 		{"finish", `{"summary":"Added HELLO.md as planned.","success":true}`},
 		{"submit_review", `{"remarks":[],"performance_claim":"none","trade_off":"none"}`},
@@ -178,7 +179,14 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	// The model is a profile: the console passes its key (from a variable
 	// named in the profile) and endpoint into the sandbox under the
 	// provider's own variables, where zenith reads them.
-	vars := map[string]string{"GH_TOKEN": "local-test-token-123", "ZENITH_MODEL_KEY_FAKE": "model-key-456"}
+	vars := map[string]string{"GH_TOKEN": "local-test-token-123", "ZENITH_MODEL_KEY_FAKE": "model-key-456",
+		"ZENITH_REPO_SECRET_API": "repo-secret-789", "ZENITH_REPO_SECRET_SETUP": "setup-secret-789"}
+	// The setup script runs once: the plan's sandbox keeps its work for the others.
+	if _, err := st.SetRepoEnvironment(ctx, repo.ID, store.RepoEnvironment{SetupScript: "echo \"with $SETUP_ONLY\"; echo dep-file > dep.txt; echo home-file > ~/kept",
+		Variables: []store.RepoVariable{{Name: "APP_ENV", Value: "ci"}, {Name: "API_KEY", SecretEnv: "ZENITH_REPO_SECRET_API", Agent: true}, {Name: "SETUP_ONLY", SecretEnv: "ZENITH_REPO_SECRET_SETUP"}}}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = (&executor.Docker{}).DropCache(context.Background(), repo.ID) }()
 	getenv := func(k string) string { return vars[k] }
 	ms := &models.Service{Store: st, Getenv: getenv}
 	if _, err := st.PutModelProfile(ctx, store.ModelProfile{Name: "fake", Provider: "openai-compatible", Model: "fake",
@@ -237,22 +245,32 @@ func TestDockerPlanApprovePublish(t *testing.T) {
 	if got.Status != store.TaskDone || got.CommitSHA == "" || !got.HasBundle {
 		t.Fatalf("after approval: %s %q", got.Status, got.Error)
 	}
-	// Four model calls (one is the review) of 100 in (60 cached) / 10 out at $1000 ($100) / $2000
+	// Five model calls (one is the review) of 100 in (60 cached) / 10 out at $1000 ($100) / $2000
 	// per million, over both runs.
-	if got.ModelCalls != 4 || got.InputTokens != 400 || got.OutputTokens != 40 || got.ModelSpec != "openai-compatible:fake" || got.CostUSD < 0.263 || got.CostUSD > 0.265 {
+	if got.ModelCalls != 5 || got.InputTokens != 500 || got.OutputTokens != 50 || got.ModelSpec != "openai-compatible:fake" || got.CostUSD < 0.329 || got.CostUSD > 0.331 {
 		t.Errorf("usage = calls %d, in %d, out %d, spec %q, cost %v", got.ModelCalls, got.InputTokens, got.OutputTokens, got.ModelSpec, got.CostUSD)
 	}
 	diff, _ := st.TaskDiff(ctx, tk.ID)
-	if !strings.Contains(diff, "+hello from the plan") {
+	if !strings.Contains(diff, "+hello from the plan") || strings.Contains(diff, "dep.txt") {
 		t.Errorf("diff = %q", diff)
 	}
 	evs, _ := st.ListEvents(ctx, tk.ID, 0, 1000)
+	all := ""
 	for i, e := range evs {
+		all += string(e.Data) + "\n"
 		if e.Seq != i+1 {
 			t.Fatalf("event %d has seq %d: the second run's events must follow the first's", i, e.Seq)
 		}
-		if strings.Contains(string(e.Data), "local-test-token-123") || strings.Contains(string(e.Data), "model-key-456") {
+		if strings.Contains(string(e.Data), "local-test-token-123") || strings.Contains(string(e.Data), "model-key-456") || strings.Contains(string(e.Data), "-secret-789") {
 			t.Errorf("event %d carries a secret", e.Seq)
+		}
+	}
+
+	// The first sandbox ran the script, the second found its work, and the
+	// agent got the variables meant for it.
+	for _, want := range []string{`"state":"done"`, `with [REDACTED]`, `"state":"cached"`, `dep-file\nhome-file\nenv:ci:[REDACTED]::`} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no %s in the events:\n%s", want, all)
 		}
 	}
 

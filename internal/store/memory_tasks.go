@@ -131,6 +131,20 @@ func (m *Memory) UpdateRepo(_ context.Context, id string, s RepoSettings) (Repo,
 	return r, nil
 }
 
+func (m *Memory) SetRepoEnvironment(_ context.Context, id string, e RepoEnvironment) (Repo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.initTasks()
+	r, ok := m.repos[id]
+	if !ok {
+		return Repo{}, ErrNotFound
+	}
+	e.Variables = slices.Clone(e.Variables)
+	r.Environment = e
+	m.repos[id] = r
+	return r, nil
+}
+
 func (m *Memory) DeleteRepo(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -233,6 +247,9 @@ func (m *Memory) ClaimTask(_ context.Context, runner, image string, limit int) (
 	}
 	for _, t := range m.sorted() {
 		if now := m.now().UTC(); t.Status == TaskQueued && !m.revising(t) && (t.StartAfter == nil || !t.StartAfter.After(now)) {
+			if own := m.repos[t.RepoID].Environment.Image; own != "" {
+				image = own
+			}
 			t.Status, t.Runner, t.Image, t.StartedAt, t.HeartbeatAt = TaskRunning, runner, image, &now, &now
 			v := m.view(t)
 			return &v, nil
@@ -591,6 +608,9 @@ func (m *Memory) UsageByRepo(_ context.Context, since time.Time) ([]RepoUsage, e
 	m.initTasks()
 	by := map[string]*RepoUsage{}
 	for _, t := range m.finishedSince(since) {
+		if t.Kind == KindSetup {
+			continue
+		}
 		u := by[t.RepoPath]
 		if u == nil {
 			u = &RepoUsage{RepoPath: t.RepoPath}
@@ -622,6 +642,9 @@ func (m *Memory) DailyStats(_ context.Context, since time.Time) ([]DayStat, erro
 	secs := map[time.Time]float64{}
 	ran := map[time.Time]int{}
 	for _, t := range m.finishedSince(since) {
+		if t.Kind == KindSetup {
+			continue
+		}
 		y, mo, d := t.FinishedAt.UTC().Date()
 		day := time.Date(y, mo, d, 0, 0, 0, 0, time.UTC)
 		s := by[day]

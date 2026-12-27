@@ -29,6 +29,14 @@ Security fixes go into the latest minor release. Upgrade to it to get them; olde
   environment without it and makes its own process unreadable through `/proc`, but code running in the sandbox is
   untrusted: give model keys the least access you can (for example a Bedrock-only IAM role with short-lived keys, or a
   gateway key with a spending limit) and set budgets.
+- **Repository secrets** (`ZENITH_REPO_SECRET_<NAME>`): named, never stored. The setup script runs code from the repository and its
+  dependencies, so it can leak what it gets; an agent that is given one can too. Use read-only, short-lived tokens. The
+  console hides the values, also encoded as base64 or in a URL, in what it stores and shows, except in plan checkpoints; code that wants
+  to can still disguise them.
+- **Sandbox images** that admins allow run the clone and the publish step, which have the code host token: allow only
+  images you build or trust, best by digest.
+- **Kept environments** (Docker volumes `zc-cache-*`, or the Kubernetes claim) hold what setup scripts left in the
+  repository and the home directory, credentials files included. Only tasks on the default branch write them.
 - **Code host tokens**: the console reads them from its environment by name and never stores them. They need write
   access to open pull requests. Only the clone containers and the publish step (`zenith publish`, in its own sandbox,
   after the agent has finished) get them; the agent's sandbox never does. Consider a token per console limited to the

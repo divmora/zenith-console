@@ -37,6 +37,8 @@ Milestones from [docs/DESIGN.md](docs/DESIGN.md#7-milestones). Remove items once
   turn, with a token limit each, and leave out areas without a change.
 - [x] **Fixing failing CI** on the console's own pull requests, an option per repository: `zenith revise` with the failed
   jobs' logs, at most two attempts.
+- [x] **Repository environments**: an image from a list admins allow, a setup script (tested with one click, its work kept
+  between tasks) and variables, secret ones by name, per repository.
 - [ ] **Later**: a model proxy (pass-through per provider, Bedrock re-signed) so model keys never enter sandboxes.
 - [ ] **C6 Release**: docs site and the licence-portal product (done); Zoho items (when the first customer needs
   them); the 0.1.0 release and its image.

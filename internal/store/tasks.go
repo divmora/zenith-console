@@ -41,6 +41,8 @@ type Repo struct {
 	CreatedBy     string    `json:"created_by"`
 	CreatedAt     time.Time `json:"created_at"`
 	RepoSettings
+	// Environment has its own API: a setup script would bloat the list.
+	Environment RepoEnvironment `json:"-"`
 }
 
 // RepoSettings are a repository's options. All are off by default.
@@ -77,8 +79,8 @@ type Task struct {
 	HostID     string `json:"host_id,omitempty"`
 	RepoPath   string `json:"repo_path"` // kept when the repository is removed
 	BaseBranch string `json:"base_branch"`
-	// Kind is "" (change the code), "scan" (look for problems) or "revise"
-	// (add a commit to a pull request).
+	// Kind is "" (change the code), "scan" (look for problems), "revise"
+	// (add a commit to a pull request) or "setup" (only prepare the environment).
 	Kind    string `json:"kind,omitempty"`
 	Prompt  string `json:"task"`
 	Persona string `json:"persona,omitempty"`
@@ -216,6 +218,8 @@ type TaskStore interface {
 	ListRepos(ctx context.Context) ([]Repo, error)
 	// UpdateRepo replaces the repository's settings.
 	UpdateRepo(ctx context.Context, id string, s RepoSettings) (Repo, error)
+	// SetRepoEnvironment replaces the repository's environment.
+	SetRepoEnvironment(ctx context.Context, id string, e RepoEnvironment) (Repo, error)
 	// DeleteRepo keeps the repository's tasks (their repo_id is cleared).
 	DeleteRepo(ctx context.Context, id string) error
 
@@ -223,7 +227,8 @@ type TaskStore interface {
 	GetTask(ctx context.Context, id string) (Task, error)
 	// ListTasks returns tasks newest first.
 	ListTasks(ctx context.Context, limit, offset int) ([]Task, error)
-	// ClaimTask marks the oldest queued task running for runner and
+	// ClaimTask marks the oldest queued task running for runner, in its
+	// repository's image or else in image, and
 	// returns it, or nil when none is queued or limit tasks already run
 	// (limit 0 = no limit). A task waits while another one works on the same
 	// pull request.

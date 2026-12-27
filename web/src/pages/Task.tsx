@@ -14,6 +14,7 @@ import {
   ScanSearch,
   ShieldAlert,
   Terminal,
+  Wrench,
   XCircle,
 } from "lucide-react";
 import { get, getText, post } from "@/api";
@@ -27,7 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { duration, shortSHA, tokens, usd, when } from "@/format";
-import type { Check, HandledComment, Result, Task, ZenithEvent } from "@/types";
+import type { Check, HandledComment, Result, Setup, Task, ZenithEvent } from "@/types";
 import { taskTitle } from "./Tasks";
 
 const finishedStatuses = new Set(["done", "failed", "budget_exceeded", "awaiting_approval", "usage_error", "cancelled", "error"]);
@@ -179,6 +180,18 @@ export default function TaskPage() {
       )}
       {task.kind === "scan" && !running && <ScanCard task={task} events={events} />}
       {task.result && task.status !== "awaiting_approval" && <ResultCard result={task.result} scan={task.kind === "scan"} />}
+      {task.kind === "setup" && task.status === "done" && (
+        <div className="mb-6 flex flex-wrap items-center gap-2 rounded-lg border border-success/40 bg-success-soft px-4 py-3 text-sm">
+          <CheckCircle2 className="size-4 text-success" aria-hidden /> The environment is ready: tasks on this repository can use it.
+        </div>
+      )}
+      {task.kind === "setup" && task.repo_id && !running && (
+        <p className="mb-6 text-sm">
+          <Link to={`/repos/${task.repo_id}/environment`} className="text-primary hover:underline">
+            Change the environment
+          </Link>
+        </p>
+      )}
       {task.task && task.task.includes("\n") && (
         <details className="mb-6 rounded-lg border bg-card px-4 py-3 text-sm">
           <summary className="cursor-pointer font-medium">Full task</summary>
@@ -189,13 +202,13 @@ export default function TaskPage() {
         <TabButton active={tab === "activity"} onClick={() => setTab("activity")}>
           Activity
         </TabButton>
-        {task.kind !== "scan" && (
+        {task.kind !== "scan" && task.kind !== "setup" && (
           <TabButton active={tab === "changes"} onClick={() => setTab("changes")} disabled={!task.has_diff}>
             Changes{task.result?.files ? ` (${task.result.files.length})` : ""}
           </TabButton>
         )}
       </div>
-      {tab === "activity" ? <Timeline events={events} running={running} /> : <Changes task={task} />}
+      {tab === "activity" ? <Timeline events={events} running={running} test={task.kind === "setup"} /> : <Changes task={task} />}
     </>
   );
 }
@@ -498,7 +511,7 @@ function CheckLine({ check: c }: { check: Check }) {
 
 // ---- activity ----
 
-function Timeline({ events, running }: { events: ZenithEvent[]; running: boolean }) {
+function Timeline({ events, running, test }: { events: ZenithEvent[]; running: boolean; test: boolean }) {
   const results = useMemo(() => {
     const m = new Map<string, ZenithEvent>();
     for (const e of events) if (e.type === "tool_result" && e.tool) m.set(e.tool.id, e);
@@ -522,9 +535,10 @@ function Timeline({ events, running }: { events: ZenithEvent[]; running: boolean
   }
   return (
     <ol className="space-y-2">
-      {events.map((e) => (
-        <EventItem key={e.seq} event={e} result={e.tool ? results.get(e.tool.id) : undefined} />
-      ))}
+      {events.map((e, i) =>
+        // The setup script's outcome takes the place of "running".
+        e.setup?.state === "running" && events[i + 1] ? null : <EventItem key={e.seq} event={e} test={test} result={e.tool ? results.get(e.tool.id) : undefined} />,
+      )}
       {running && <li className="pl-7 text-sm text-muted-foreground">Working…</li>}
       <div ref={endRef} />
     </ol>
@@ -540,7 +554,7 @@ function Row({ icon, children, className }: { icon: ReactNode; children: ReactNo
   );
 }
 
-function EventItem({ event: e, result }: { event: ZenithEvent; result?: ZenithEvent }) {
+function EventItem({ event: e, result, test }: { event: ZenithEvent; result?: ZenithEvent; test: boolean }) {
   switch (e.type) {
     case "task_started":
       return (
@@ -562,6 +576,8 @@ function EventItem({ event: e, result }: { event: ZenithEvent; result?: ZenithEv
           <CheckLine check={e.check} />
         </Row>
       ) : null;
+    case "setup":
+      return e.setup ? <SetupItem setup={e.setup} open={test || e.setup.state === "failed"} /> : null;
     case "finding":
       return e.finding ? (
         <Row icon={<ScanSearch className="size-4" />}>
@@ -621,6 +637,43 @@ function EventItem({ event: e, result }: { event: ZenithEvent; result?: ZenithEv
       // model_call, usage and tool_result (shown with its call) need no row.
       return null;
   }
+}
+
+const setupTitles: Record<Setup["state"], string> = {
+  running: "Running the setup script…",
+  done: "The setup script finished.",
+  failed: "The setup script failed.",
+  cached: "Using the environment kept from an earlier setup.",
+};
+
+// SetupItem shows a run of the repository's setup script, with its output.
+function SetupItem({ setup: s, open }: { setup: Setup; open: boolean }) {
+  const icon = <Wrench className={cn("size-4", s.state === "failed" && "text-destructive")} />;
+  const title = (
+    <>
+      <span className={cn(s.state === "failed" ? "text-destructive" : "text-muted-foreground")}>{setupTitles[s.state]}</span>
+      {s.state !== "running" && s.duration_ms ? <span className="ml-2 text-xs text-muted-foreground">{(s.duration_ms / 1000).toFixed(1)}s</span> : null}
+    </>
+  );
+  return (
+    <Row icon={icon}>
+      {s.output ? (
+        <details open={open}>
+          <summary className="cursor-pointer">{title}</summary>
+          {s.truncated && <p className="mt-2 text-xs text-muted-foreground">Only the end of the output was kept.</p>}
+          <pre className="mt-2 max-h-96 overflow-auto rounded bg-muted p-2 text-xs whitespace-pre-wrap">{s.output}</pre>
+        </details>
+      ) : (
+        title
+      )}
+      {(s.reverted?.length ?? 0) > 0 && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          The script changed files that git tracks. They were put back, so the change isn't in the agent's commit:{" "}
+          <code className="break-all">{s.reverted!.join(", ")}</code>
+        </p>
+      )}
+    </Row>
+  );
 }
 
 const FINISHED: Record<string, string> = {

@@ -29,6 +29,19 @@ type Script struct {
 	// Files can be read with ReadFile (for example checkpoint.json).
 	Files  map[string][]byte
 	GitErr error
+	// GitOut is what git prints.
+	GitOut string
+	// Setup is what the setup script does; Cached: there is a saved environment.
+	Setup    executor.SetupResult
+	SetupErr error
+	Cached   bool
+}
+
+// SetupCall is one run of a setup script.
+type SetupCall struct {
+	JobID  string
+	Script string
+	Env    map[string]string
 }
 
 // Call is one zenith invocation.
@@ -51,7 +64,10 @@ type Fake struct {
 	mu     sync.Mutex
 	Jobs   []executor.Job
 	Calls  []Call
-	Closed int
+	Setups []SetupCall
+	// Restored and Saved are the cache keys that were restored and saved.
+	Restored, Saved []string
+	Closed          int
 }
 
 // Name is the executor's name.
@@ -84,6 +100,13 @@ func (f *Fake) CallsSeen() []Call {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Call(nil), f.Calls...)
+}
+
+// SetupsSeen returns the setup scripts run so far, and the cache keys saved.
+func (f *Fake) SetupsSeen() (setups []SetupCall, restored, saved []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]SetupCall(nil), f.Setups...), append([]string(nil), f.Restored...), append([]string(nil), f.Saved...)
 }
 
 // ClosedCount returns how many sandboxes were closed.
@@ -123,7 +146,34 @@ func (s *sandbox) ReadFile(_ context.Context, name string, limit int) ([]byte, e
 
 func (s *sandbox) Git(_ context.Context, args ...string) (string, error) {
 	s.git = append(s.git, args)
-	return "", s.s.GitErr
+	return s.s.GitOut, s.s.GitErr
+}
+
+func (s *sandbox) Setup(ctx context.Context, script string, env map[string]string) (executor.SetupResult, error) {
+	s.f.mu.Lock()
+	s.f.Setups = append(s.f.Setups, SetupCall{JobID: s.job.ID, Script: script, Env: maps.Clone(env)})
+	s.f.mu.Unlock()
+	if errors.Is(s.s.SetupErr, context.DeadlineExceeded) {
+		<-ctx.Done()
+		return executor.SetupResult{}, ctx.Err()
+	}
+	return s.s.Setup, s.s.SetupErr
+}
+
+func (s *sandbox) RestoreCache(_ context.Context, key string) (bool, error) {
+	if s.s.Cached {
+		s.f.mu.Lock()
+		s.f.Restored = append(s.f.Restored, key)
+		s.f.mu.Unlock()
+	}
+	return s.s.Cached, nil
+}
+
+func (s *sandbox) SaveCache(_ context.Context, key string) error {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	s.f.Saved = append(s.f.Saved, key)
+	return nil
 }
 
 func (s *sandbox) Run(ctx context.Context, args []string, env map[string]string, onLine func([]byte)) (int, string, error) {

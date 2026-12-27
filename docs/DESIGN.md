@@ -36,7 +36,9 @@ features behind a Divmora licence key (license-go DIV1 tokens), split by feature
 3. **Executor.** Starts a container from `ghcr.io/divmora/zenith:<version>` with a fresh clone of the base branch.
    The clone has only recent history (`ZENITH_CONSOLE_CLONE_DEPTH`); more is fetched when a resumed plan or
    publishing needs an older commit. It uses a short-lived read-only token, removed from the workspace before the
-   agent starts. The console picks the zenith image version; tasks record it.
+   agent starts. The console picks the zenith image version, or the repository names another allowed image; tasks
+   record it. The repository's setup script then runs, before the agent and without the model's key; what it prepared
+   is kept for later tasks.
 4. **Live view.** The executor runs `zenith run --events -` and streams events to the console, which stores them and
    forwards them to the UI over SSE: steps, tool calls, checks, warnings, cost.
 5. **Plan approval.** With approval on, the console runs `zenith run --approve-plan --checkpoint FILE`. On exit
@@ -79,6 +81,7 @@ A missing or expired key (after the grace period) turns paid features off; it ne
 | Docker executor, **one task at a time** | Parallel tasks, priorities, per-repository caps |
 | Model proxy | Per-team and per-repository token and cost budgets |
 | Built-in personas, findings list and manual scans, fixing failing CI | Organisation-wide custom personas and task policies |
+| Image, setup script and variables per repository | |
 | OIDC sign-in | SSO domain and group rules, approver roles |
 | 30-day history | Long history and metrics, audit log, sandbox egress allowlist |
 

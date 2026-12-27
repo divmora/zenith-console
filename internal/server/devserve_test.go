@@ -49,12 +49,15 @@ func TestDevServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vars := map[string]string{"GITHUB_TOKEN": "x", "GITHUB_WEBHOOK_SECRET": "dev-webhook-secret-123"}
+	vars := map[string]string{"GITHUB_TOKEN": "x", "GITHUB_WEBHOOK_SECRET": "dev-webhook-secret-123", "ZENITH_REPO_SECRET_NPM": "npm-dev-token-123", "ZENITH_REPO_SECRET_STRIPE": "stripe-dev-key-123"}
 	h, _ := st.CreateHost(ctx, store.Host{Platform: store.PlatformGitHub, Name: "GitHub", BaseURL: "https://github.com", TokenEnv: "GITHUB_TOKEN",
 		APIURL:           "http://127.0.0.1:1", // no calls to the real API: the pull requests are made up
 		WebhookSecretEnv: "GITHUB_WEBHOOK_SECRET", CreatedBy: "asha@example.com"})
 	api, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/payments-api", DefaultBranch: "main", CreatedBy: "asha@example.com"})
 	web, _ := st.CreateRepo(ctx, store.Repo{HostID: h.ID, Path: "acme/storefront", DefaultBranch: "develop", CreatedBy: "asha@example.com"})
+	_ = st.SetSetting(ctx, store.SettingSandboxImages, `["registry.example.com/zenith-node:24","registry.example.com/zenith-php:8.5"]`)
+	_, _ = st.SetRepoEnvironment(ctx, web.ID, store.RepoEnvironment{Image: "registry.example.com/zenith-node:24", SetupScript: "npm ci\nnpx playwright install chromium\n", Variables: []store.RepoVariable{
+		{Name: "NODE_ENV", Value: "test"}, {Name: "NPM_TOKEN", SecretEnv: "ZENITH_REPO_SECRET_NPM"}, {Name: "STRIPE_TEST_KEY", SecretEnv: "ZENITH_REPO_SECRET_STRIPE", Agent: true}}})
 
 	var kindMu sync.Mutex
 	kinds := map[string]string{}
@@ -89,6 +92,11 @@ func TestDevServe(t *testing.T) {
 		}
 		if tk, err := st.GetTask(ctx, j.ID); err == nil && tk.Kind == store.KindScan {
 			return scripts["scan"]
+		} else if err == nil && tk.Kind == store.KindSetup {
+			if tk.RepoID == web.ID {
+				return executortest.Script{Setup: executor.SetupResult{ExitCode: 1, Output: "npm error code E401\nnpm error Incorrect or missing password for npm-dev-token-123.\n"}}
+			}
+			return executortest.Script{Setup: executor.SetupResult{Output: "go: downloading github.com/jackc/pgx/v5 v5.7.6\ngo: downloading golang.org/x/sync v0.18.0\n", Reverted: []string{"go.sum"}}}
 		} else if err == nil && tk.FindingID != "" {
 			return scripts["plan"]
 		}

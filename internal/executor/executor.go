@@ -41,6 +41,14 @@ type Job struct {
 	// Into is a second branch to fetch, as origin/<Into>, if it exists: the one
 	// that the pull request of BaseBranch merges into.
 	Into string
+	// Setup: the job calls Setup or RestoreCache, so what they leave in the home
+	// directory has to reach Run.
+	Setup bool
+	// Cache names the store of the job's prepared environment ("" = none).
+	// Jobs with the same name share it.
+	Cache string
+	// SaveCache: the job may call SaveCache.
+	SaveCache bool
 }
 
 // cloneScript clones the branch. It runs in one step, so fetching more
@@ -157,6 +165,17 @@ type Sandbox interface {
 	// Git runs git in the repository without network access and returns
 	// its output.
 	Git(ctx context.Context, args ...string) (string, error)
+	// Setup runs script with bash in the repository, with env and network access but
+	// without zenith's. What it leaves in the repository and the home directory
+	// stays; changes to tracked files are undone and new files are hidden from
+	// git, so they don't end up in the agent's commit. Needs Job.Setup.
+	Setup(ctx context.Context, script string, env map[string]string) (SetupResult, error)
+	// RestoreCache puts back what Setup left when the environment was saved
+	// under key. It reports false when there is none.
+	RestoreCache(ctx context.Context, key string) (bool, error)
+	// SaveCache keeps what Setup left under key, and drops the cache's other
+	// keys. Call it before Run: the agent must not get to change it.
+	SaveCache(ctx context.Context, key string) error
 	// Run runs zenith with args and env (values never appear in a command
 	// line) and calls onLine with each line it writes to stdout. It
 	// returns zenith's exit code and the end of its stderr.
@@ -186,6 +205,7 @@ type tail struct {
 	mu  sync.Mutex
 	n   int
 	buf []byte
+	cut bool // the start is missing
 }
 
 func newTail(n int) *tail { return &tail{n: n} }
@@ -195,7 +215,7 @@ func (t *tail) Write(p []byte) (int, error) {
 	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
 	if len(t.buf) > t.n {
-		t.buf = append([]byte(nil), t.buf[len(t.buf)-t.n:]...)
+		t.buf, t.cut = append([]byte(nil), t.buf[len(t.buf)-t.n:]...), true
 	}
 	return len(p), nil
 }

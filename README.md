@@ -47,7 +47,8 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_ZENITH_IMAGE` | | The zenith image tasks run in, default `ghcr.io/divmora/zenith:0.5.0`. |
 | Model keys | | The variables the **Models** page's profiles name: a provider's own (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) or `ZENITH_MODEL_KEY_<NAME>`; for Bedrock, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`. |
 | `ZENITH_CONSOLE_DEFAULT_MODEL` | | Only until a profile exists on the Models page: a zenith model spec, with its variables listed in `SANDBOX_PASS_ENV`. |
-| `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Extra variables copied into the agent's sandbox. The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) also reach the clone and publishing. |
+| `ZENITH_CONSOLE_SANDBOX_PASS_ENV` | | Extra variables copied into the agent's sandbox. The proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, in either case) also reach the clone and publishing. Setup scripts get only the proxy variables. |
+| `ZENITH_REPO_SECRET_<NAME>` | | Secrets that repositories' variables name, for setup scripts and the agent ([below](#repository-environments)). At least 8 characters. |
 | `ZENITH_CONSOLE_SANDBOX_NETWORK` | | Docker network for sandboxes (default bridge). |
 | `ZENITH_CONSOLE_SANDBOX_EGRESS_ALLOW` | | The only hosts sandboxes may reach, comma-separated ([below](#egress-allowlist-paid)). Unset: no limit. Needs the `egress` licence feature. |
 | `ZENITH_CONSOLE_EGRESS_IMAGE` | | The image the allowlist's proxies run from: this console's own, default `ghcr.io/divmora/zenith-console:<version>`. Set it if you build or mirror the image. |
@@ -62,6 +63,7 @@ All settings are environment variables.
 | `ZENITH_CONSOLE_KUBE_EPHEMERAL_STORAGE` | | Workspace and disk per sandbox, default `10Gi`. `SANDBOX_CPUS` and `SANDBOX_MEMORY` set CPU and memory. |
 | `ZENITH_CONSOLE_KUBE_NODE_SELECTOR` | | `key=value,...` for sandbox pods. |
 | `ZENITH_CONSOLE_KUBE_TOLERATIONS` | | Tolerations for sandbox pods, as a JSON list in the pod spec's form, to run them on tainted nodes: `[{"key":"dedicated","operator":"Equal","value":"agents","effect":"NoSchedule"}]`. |
+| `ZENITH_CONSOLE_KUBE_CACHE_CLAIM` | | A PersistentVolumeClaim in the sandboxes' namespace that keeps what [setup scripts](#repository-environments) prepared. Unset: they run for every task. |
 | `ZENITH_CONSOLE_TRIGGER_LABEL` | | Issue label that starts a task, default `zenith`. |
 | `ZENITH_CONSOLE_METRICS_TOKEN` | | Bearer token for `/metrics` (16+ characters); unset, `/metrics` is off. Needs the `metrics` feature. |
 
@@ -87,6 +89,38 @@ Health checks: `GET /healthz` (process) and `GET /readyz` (database).
 The same through the API: `POST /api/v1/hosts`, `/repos` and `/tasks` (`approve_plan: true` for a plan first), then
 `GET /api/v1/tasks/{id}/events` (server-sent events), `GET /api/v1/tasks/{id}/diff`,
 `POST /api/v1/tasks/{id}/approve` or `/feedback`, and `POST /api/v1/tasks/{id}/publish`.
+
+### Repository environments
+
+**Environment**, next to each repository on the Repositories page, says what the agent needs to build and test it. Only
+admins can change it.
+
+- **Image**: the sandbox image, from the list admins allow on the Repositories page (**Sandbox images**); by default
+  `ZENITH_CONSOLE_ZENITH_IMAGE`. Build yours from zenith's image and add tools: `FROM ghcr.io/divmora/zenith:0.5.0`, then
+  `USER root`, install, `USER 10001`. The clone and the step that opens the pull request run in it too, with the code
+  host's token, so allow only images you trust. After an upgrade of the console, rebuild them on its zenith version.
+- **Setup script**: runs with `bash -eo pipefail` in the repository, after the clone and before the agent, for at most half the
+  task's time limit. It has no root access. When it fails, the task stops with its last line of output, before any model
+  call. Files it adds don't end up in the agent's commit, and its changes to tracked files are undone. Only the
+  repository and the home directory carry over to the agent: not `/tmp`, and not services it started.
+- **Variables**: for the script and the agent's commands. A secret one names a variable of the console,
+  `ZENITH_REPO_SECRET_<NAME>`; the value is never stored. Only the script gets it, unless you tick **Give it to the agent
+  too**: code the agent runs can then read it. The console hides these values in events, results, diffs and errors, and
+  doesn't keep a commit that contains one.
+- **Test setup** runs the script on the default branch from scratch, without a model, and shows its output. It also checks that
+  zenith starts in the image.
+
+What the script prepared is kept and used again by later tasks, until the script, the image, the variables or a lock file
+(`go.sum`, `package-lock.json`, `composer.lock`, ...) changes, or a new week begins. A changed value of a secret alone
+doesn't count: use **Test setup** then. Only tasks on the default branch save it. Docker keeps it in a volume per repository
+(`zc-cache-<id>`); Kubernetes needs `ZENITH_CONSOLE_KUBE_CACHE_CLAIM`. What a script writes to its files, a token in
+`~/.npmrc` for example, is kept there too, and the agent can read it: have the script delete it at the end.
+
+Scans only read the code: they use the image, but get no setup and no variables. With an egress allowlist, list the package
+registries the script needs.
+
+Through the API: `GET` and `PUT /api/v1/repos/{id}/environment` (`image`, `setup_script`, `variables` with `name` and `value`, or
+`secret_env` and `agent`), `POST /api/v1/repos/{id}/test-setup`, `GET` and `PUT /api/v1/sandbox-images`.
 
 ### Findings
 

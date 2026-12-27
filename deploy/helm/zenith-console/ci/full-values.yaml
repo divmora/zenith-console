@@ -51,6 +51,8 @@ sandboxes:
   cloneDepth: 0
   maxConcurrency: 4
   passEnv: [GOPROXY]
+  cache:
+    existingClaim: zenith-setup-cache
   egressAllow: [github.com, api.github.com, "*.example.com", "registry.internal:8443"]
   networkPolicy:
     restrictEgress: true

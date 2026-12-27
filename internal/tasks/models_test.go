@@ -96,7 +96,7 @@ func TestResumeKeepsPrices(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		args := strings.Join(e.r.zenithArgs(tk, m, 0), " ")
+		args := strings.Join(e.r.zenithArgs(tk, m, 0, time.Minute), " ")
 		if !strings.Contains(args, "--price openai:a=1,1,1,2 --price bedrock:b=3,0.5,3,4 --price-currency USD") || strings.Contains(args, "--model") {
 			t.Errorf("%s args = %q", action, args)
 		}

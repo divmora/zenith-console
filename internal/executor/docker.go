@@ -22,6 +22,8 @@ import (
 //   - Prepare: `docker volume create`, then a short-lived container clones
 //     the repository into the volume. Only this container gets the code host
 //     token, through git's environment config (never in .git/config).
+//   - Setup: a container like Run's, but with bash and the setup script. The home
+//     directory is then a second volume, which the zenith container gets too.
 //   - Run: the zenith container, with the volume, no host token, all
 //     capabilities dropped, no-new-privileges and CPU, memory and process
 //     limits.
@@ -117,8 +119,15 @@ func (d *Docker) Prepare(ctx context.Context, job Job) (Sandbox, error) {
 	}
 	name := "zc-" + safeName.ReplaceAllString(job.ID, "-")
 	s := &dockerSandbox{d: d, job: job, name: name, volume: name, network: d.Network, env: d.ExtraEnv}
-	if out, err := d.cmd(ctx, nil, "volume", "create", "--label", "zenith-console.task="+job.ID, s.volume).CombinedOutput(); err != nil {
-		return nil, &RunError{Step: "create volume", Message: lastLine(string(out))}
+	volumes := []string{s.volume}
+	if job.Setup {
+		volumes = append(volumes, s.homeVolume())
+	}
+	for _, v := range volumes {
+		if out, err := d.cmd(ctx, nil, "volume", "create", "--label", "zenith-console.task="+job.ID, v).CombinedOutput(); err != nil {
+			_ = s.Close(context.WithoutCancel(ctx))
+			return nil, &RunError{Step: "create volume", Message: lastLine(string(out))}
+		}
 	}
 	if d.Egress != nil {
 		if err := s.startEgress(ctx); err != nil {
@@ -229,19 +238,7 @@ func (s *dockerSandbox) Run(ctx context.Context, zargs []string, zenv map[string
 	}
 	args := []string{"run", "--rm", "--name", s.name, "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
 		"-v", s.volume + ":/workspace", "-w", Workspace, "--label", "zenith-console.task=" + s.job.ID}
-	if s.network != "" {
-		args = append(args, "--network", s.network)
-	}
-	if d.CPUs != "" {
-		args = append(args, "--cpus", d.CPUs)
-	}
-	if d.Memory != "" {
-		args = append(args, "--memory", d.Memory)
-	}
-	if d.PIDs > 0 {
-		args = append(args, "--pids-limit", strconv.Itoa(d.PIDs))
-	}
-	args = append(args, envFlags(env)...)
+	args = append(append(args, s.agentFlags()...), envFlags(env)...)
 	args = append(args, s.job.Image)
 	args = append(args, zargs...)
 
@@ -257,14 +254,7 @@ func (s *dockerSandbox) Run(ctx context.Context, zargs []string, zenv map[string
 	if err := cmd.Start(); err != nil {
 		return 0, "", &RunError{Step: "start zenith", Message: err.Error()}
 	}
-	stop := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = d.cmd(context.Background(), nil, "rm", "-f", s.name).Run()
-		case <-stop:
-		}
-	}()
+	stop := s.removeOnCancel(ctx, s.name)
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64<<10), 8<<20)
 	for sc.Scan() {
@@ -275,7 +265,7 @@ func (s *dockerSandbox) Run(ctx context.Context, zargs []string, zenv map[string
 	// Drain anything left after an over-long line, so docker can exit.
 	_, _ = io.Copy(io.Discard, stdout)
 	werr := cmd.Wait()
-	close(stop)
+	stop()
 	logs := stderr.String()
 	if ctx.Err() != nil {
 		return 0, logs, ctx.Err()
@@ -294,11 +284,48 @@ func (s *dockerSandbox) Run(ctx context.Context, zargs []string, zenv map[string
 	return 0, logs, nil
 }
 
+// agentFlags are the docker flags that the setup and zenith containers share.
+func (s *dockerSandbox) agentFlags() []string {
+	d := s.d
+	args := s.homeFlags()
+	if s.network != "" {
+		args = append(args, "--network", s.network)
+	}
+	if d.CPUs != "" {
+		args = append(args, "--cpus", d.CPUs)
+	}
+	if d.Memory != "" {
+		args = append(args, "--memory", d.Memory)
+	}
+	if d.PIDs > 0 {
+		args = append(args, "--pids-limit", strconv.Itoa(d.PIDs))
+	}
+	return args
+}
+
+// removeOnCancel removes the container when ctx ends, until stop is called.
+func (s *dockerSandbox) removeOnCancel(ctx context.Context, container string) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = s.d.cmd(context.Background(), nil, "rm", "-f", container).Run()
+		case <-done:
+		}
+	}()
+	return func() { close(done) }
+}
+
 // tool runs a command in a short-lived container on the volume, without
 // network access.
 func (s *dockerSandbox) tool(ctx context.Context, in io.Reader, w io.Writer, step, entrypoint string, args ...string) error {
-	full := []string{"run", "--rm", "--network", "none", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-		"-v", s.volume + ":/workspace", "-w", Workspace, "--entrypoint", entrypoint}
+	return s.toolWith(ctx, nil, in, w, step, entrypoint, args...)
+}
+
+// toolWith is tool with extra docker flags.
+func (s *dockerSandbox) toolWith(ctx context.Context, flags []string, in io.Reader, w io.Writer, step, entrypoint string, args ...string) error {
+	full := append([]string{"run", "--rm", "--network", "none", "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+		"-v", s.volume + ":/workspace", "-w", Workspace, "--entrypoint", entrypoint}, flags...)
 	if in != nil {
 		full = append(full, "-i")
 	}
@@ -423,7 +450,7 @@ func (s *dockerSandbox) Close(ctx context.Context) error {
 	defer cancel()
 	// Every container on the volume goes: zenith, the clone, and any git
 	// container stopped early (an oversized bundle).
-	names := []string{s.name, s.name + "-clone"}
+	names := []string{s.name, s.name + "-clone", s.name + "-setup"}
 	if s.d.Egress != nil {
 		names = append(names, s.name+"-egress")
 	}
@@ -436,7 +463,11 @@ func (s *dockerSandbox) Close(ctx context.Context) error {
 		// as the next task's error.
 		_ = s.d.cmd(ctx, nil, "network", "rm", s.name).Run()
 	}
-	if out, err := s.d.cmd(ctx, nil, "volume", "rm", "-f", s.volume).CombinedOutput(); err != nil {
+	volumes := []string{s.volume}
+	if s.job.Setup {
+		volumes = append(volumes, s.homeVolume())
+	}
+	if out, err := s.d.cmd(ctx, nil, append([]string{"volume", "rm", "-f"}, volumes...)...).CombinedOutput(); err != nil {
 		return &RunError{Step: "remove volume", Message: lastLine(string(out))}
 	}
 	return nil
