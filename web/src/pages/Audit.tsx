@@ -60,7 +60,10 @@ export default function AuditPage() {
                   {shown.map((e) => (
                     <TableRow key={e.id}>
                       <TableCell className="text-xs">{when(e.at)}</TableCell>
-                      <TableCell className="truncate text-xs">{e.actor}</TableCell>
+                      <TableCell className="truncate text-xs">
+                        {e.actor}
+                        {typeof e.details?.api_token === "string" && !e.actor.startsWith("service:") && <span className="block truncate text-muted-foreground">with token {e.details.api_token}</span>}
+                      </TableCell>
                       <TableCell>
                         <code className="text-xs">{e.action}</code>
                       </TableCell>

@@ -218,8 +218,9 @@ func (p *Postgres) GetTask(ctx context.Context, id string) (Task, error) {
 	return scanTask(p.pool.QueryRow(ctx, `SELECT `+taskCols+` FROM tasks WHERE id = $1`, id))
 }
 
-func (p *Postgres) ListTasks(ctx context.Context, limit, offset int) ([]Task, error) {
-	rows, err := p.pool.Query(ctx, `SELECT `+taskCols+` FROM tasks ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, max(offset, 0))
+func (p *Postgres) ListTasks(ctx context.Context, limit, offset int, repoIDs ...string) ([]Task, error) {
+	rows, err := p.pool.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE cardinality($3::uuid[]) = 0 OR repo_id = ANY($3)
+		ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, max(offset, 0), list(repoIDs))
 	if err != nil {
 		return nil, err
 	}

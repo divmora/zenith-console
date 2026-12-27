@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -30,6 +29,7 @@ type Memory struct {
 	// ciChecked is when each pull request's CI was last checked.
 	ciChecked map[string]time.Time
 	reviewed  map[string]bool // pull request ID + " " + comment ID
+	tokens    map[string]*memToken
 }
 
 // NewMemory returns an empty in-memory store.
@@ -98,14 +98,11 @@ func (m *Memory) DeleteExpiredSessions(context.Context) (int, error) {
 	return n, nil
 }
 
-func (m *Memory) Audit(_ context.Context, actor, action, target string, details map[string]any) error {
+func (m *Memory) Audit(ctx context.Context, actor, action, target string, details map[string]any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.nextID++
-	if details == nil {
-		details = map[string]any{}
-	}
-	m.audit = append(m.audit, AuditEntry{ID: m.nextID, At: m.now().UTC(), Actor: actor, Action: action, Target: target, Details: maps.Clone(details)})
+	m.audit = append(m.audit, AuditEntry{ID: m.nextID, At: m.now().UTC(), Actor: actor, Action: action, Target: target, Details: auditDetails(ctx, details)})
 	return nil
 }
 

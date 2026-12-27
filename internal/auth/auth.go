@@ -223,6 +223,11 @@ func (a *Auth) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	id := identityFrom(claims, a.cfg)
 	id.Subject = idt.Subject
+	// Also when the sign-in is refused below: their tokens then stop too.
+	if err := a.store.UpdateTokenOwner(ctx, id.Subject, id.Email, id.Groups, id.Verified); err != nil {
+		fail(http.StatusInternalServerError, "could not update your API tokens", "error", err)
+		return
+	}
 	if _, reason := a.roleOf(id); reason != "" {
 		_ = a.store.Audit(ctx, firstNonEmpty(id.Email, id.Subject), "login.denied", "console", map[string]any{"reason": reason})
 		fail(http.StatusForbidden, "your account is not allowed to use this console", "email", id.Email, "why", reason)
@@ -388,13 +393,27 @@ func (a *Auth) checkCSRF(r *http.Request, s *store.Session) bool {
 }
 
 // Require wraps an API handler: a signed-in session with at least role,
-// and the CSRF token for anything but GET and HEAD.
+// and the CSRF token for anything but GET and HEAD. API tokens are refused.
 func (a *Auth) Require(role string, next func(http.ResponseWriter, *http.Request, *store.Session)) http.HandlerFunc {
+	return a.require(role, "", next)
+}
+
+// RequireScope is Require for the handlers that API tokens with scope may
+// call too. The handler has to respect Session.Token's repositories.
+func (a *Auth) RequireScope(scope, role string, next func(http.ResponseWriter, *http.Request, *store.Session)) http.HandlerFunc {
+	return a.require(role, scope, next)
+}
+
+func (a *Auth) require(role, scope string, next func(http.ResponseWriter, *http.Request, *store.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if raw, ok := bearerToken(r); ok {
+			a.withToken(w, r, raw, role, scope, next)
+			return
+		}
 		s, ok := a.Session(r)
 		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in at /auth/login"})
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in at /auth/login, or send an API token"})
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !a.checkCSRF(r, s) {

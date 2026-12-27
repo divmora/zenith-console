@@ -20,9 +20,9 @@ import (
 const maxFindingNote = 2000
 
 func (s *Server) registerFindings(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/findings", s.Auth.Require(auth.RoleMember, s.listFindings))
-	mux.HandleFunc("GET /api/v1/findings/{id}", s.Auth.Require(auth.RoleMember, s.getFinding))
-	mux.HandleFunc("POST /api/v1/findings/{id}/start", s.Auth.Require(auth.RoleMember, s.startFinding))
+	mux.HandleFunc("GET /api/v1/findings", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.listFindings))
+	mux.HandleFunc("GET /api/v1/findings/{id}", s.Auth.RequireScope(store.ScopeRead, auth.RoleMember, s.getFinding))
+	mux.HandleFunc("POST /api/v1/findings/{id}/start", s.Auth.RequireScope(store.ScopeCreate, auth.RoleMember, s.startFinding))
 	mux.HandleFunc("POST /api/v1/findings/{id}/dismiss", s.Auth.Require(auth.RoleMember, s.dismissFinding))
 	mux.HandleFunc("POST /api/v1/findings/{id}/reopen", s.Auth.Require(auth.RoleMember, s.reopenFinding))
 }
@@ -42,9 +42,9 @@ func filterValues[T ~string](q url.Values, name string, allowed []T) ([]string, 
 	return out, nil
 }
 
-func (s *Server) listFindings(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+func (s *Server) listFindings(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	q := r.URL.Query()
-	f := store.FindingFilter{RepoID: q.Get("repo_id")}
+	f := store.FindingFilter{RepoID: q.Get("repo_id"), RepoIDs: sess.Token.Limit()}
 	var errs [3]error
 	f.Severities, errs[0] = filterValues(q, "severity", protocol.Severities())
 	f.Categories, errs[1] = filterValues(q, "category", protocol.Categories())
@@ -100,8 +100,11 @@ func (s *Server) findingError(w http.ResponseWriter, err error, conflict string)
 	}
 }
 
-func (s *Server) getFinding(w http.ResponseWriter, r *http.Request, _ *store.Session) {
+func (s *Server) getFinding(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	f, err := s.Store.GetFinding(r.Context(), r.PathValue("id"))
+	if err == nil && !sess.Token.Allows(f.RepoID) {
+		err = store.ErrNotFound
+	}
 	if err != nil {
 		s.findingError(w, err, "")
 		return
@@ -130,6 +133,9 @@ func (s *Server) startFinding(w http.ResponseWriter, r *http.Request, sess *stor
 	}
 	ctx := r.Context()
 	f, err := s.Store.GetFinding(ctx, r.PathValue("id"))
+	if err == nil && !sess.Token.Allows(f.RepoID) {
+		err = store.ErrNotFound
+	}
 	if err != nil {
 		s.findingError(w, err, "")
 		return

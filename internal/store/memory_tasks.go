@@ -219,12 +219,15 @@ func (m *Memory) sorted() []*memTask {
 	return out
 }
 
-func (m *Memory) ListTasks(_ context.Context, limit, offset int) ([]Task, error) {
+func (m *Memory) ListTasks(_ context.Context, limit, offset int, repoIDs ...string) ([]Task, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.initTasks()
 	all := m.sorted()
 	slices.Reverse(all)
+	if len(repoIDs) > 0 {
+		all = slices.DeleteFunc(all, func(t *memTask) bool { return !slices.Contains(repoIDs, t.RepoID) })
+	}
 	out := []Task{}
 	for i := max(offset, 0); i < len(all) && len(out) < limit; i++ {
 		out = append(out, m.view(all[i]))

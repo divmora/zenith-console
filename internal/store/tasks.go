@@ -228,8 +228,9 @@ type TaskStore interface {
 
 	CreateTask(ctx context.Context, t Task) (Task, error)
 	GetTask(ctx context.Context, id string) (Task, error)
-	// ListTasks returns tasks newest first.
-	ListTasks(ctx context.Context, limit, offset int) ([]Task, error)
+	// ListTasks returns tasks newest first, only those of repoIDs when any
+	// are given.
+	ListTasks(ctx context.Context, limit, offset int, repoIDs ...string) ([]Task, error)
 	// ClaimTask marks the oldest queued task running for runner, in its
 	// repository's image or else in image, and
 	// returns it, or nil when none is queued or limit tasks already run

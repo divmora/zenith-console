@@ -76,6 +76,7 @@ type Scan struct {
 // FindingFilter selects findings; an empty field selects all.
 type FindingFilter struct {
 	RepoID     string
+	RepoIDs    []string // only these repositories, on top of RepoID
 	Severities []string
 	Categories []string
 	Statuses   []string

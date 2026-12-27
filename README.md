@@ -86,9 +86,36 @@ Health checks: `GET /healthz` (process) and `GET /readyz` (database).
    work opens as a draft by default; a commit with lines that look like credentials needs an approver or admin to
    confirm.
 
-The same through the API: `POST /api/v1/hosts`, `/repos` and `/tasks` (`approve_plan: true` for a plan first), then
+The same through the API ([with a token](#api-tokens)): `POST /api/v1/tasks` (`approve_plan: true` for a plan first), then
 `GET /api/v1/tasks/{id}/events` (server-sent events), `GET /api/v1/tasks/{id}/diff`,
 `POST /api/v1/tasks/{id}/approve` or `/feedback`, and `POST /api/v1/tasks/{id}/publish`.
+
+### API tokens
+
+Scripts and CI jobs call `/api/v1` with a token from the **API tokens** page:
+
+```bash
+export ZENITH=https://zenith.example.com ZENITH_TOKEN=zct_...
+curl -s -H "Authorization: Bearer $ZENITH_TOKEN" $ZENITH/api/v1/repos            # find the repository's id
+curl -s -H "Authorization: Bearer $ZENITH_TOKEN" $ZENITH/api/v1/tasks \
+  -d '{"repo_id": "<id>", "task": "Update the changelog for the last release"}'   # answers with the task and its id
+curl -s -H "Authorization: Bearer $ZENITH_TOKEN" $ZENITH/api/v1/tasks/<task id>   # status, and the result when finished
+```
+
+- A **personal token** acts as you, with the role you have at that moment. It stops when the sign-in rules no longer let you
+  in. Rules about groups use the groups of your last sign-in, so revoke the tokens of someone who leaves, or take them off
+  the rules: the console can't see that an account was closed at the identity provider.
+- A **service token**, which only admins create, acts as itself (`service:<name>`), so it keeps working when its maker
+  leaves. It is a member: it can cancel, approve and publish only the tasks it created. A new one with the same name can take over
+  its tasks.
+- Scopes: `read` (repositories, models, tasks with events and diffs, findings), `tasks:create` (tasks and scans, starting
+  work on findings, cancelling), `tasks:approve` (approve plans or ask for a new one) and `tasks:publish` (open pull
+  requests). An action also answers with the task it changed. Settings, usage and the tokens themselves need a sign-in, and
+  so does publishing lines that look like credentials.
+- A token can be limited to some repositories. It then sees nothing of the others.
+- It expires after 1 to 365 days. **Revoke** stops it at once; admins can revoke everyone's.
+
+The token is shown once; the console stores only its hash. The audit log has the token's name with each action.
 
 ### Repository environments
 
